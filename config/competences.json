@@ -1,0 +1,260 @@
+{
+ "programme": "Formation Full Stack Web Developer",
+ "annee": "2025-2026",
+ "phases": [
+  {
+   "titre": "Frontend — HTML / CSS",
+   "periode": "Octobre 2025",
+   "competences": [
+    {
+     "nom": "HTML5 / CSS3",
+     "categorie": "Frontend"
+    },
+    {
+     "nom": "SEO Basics",
+     "categorie": "Frontend"
+    },
+    {
+     "nom": "UX / UI Design",
+     "categorie": "Frontend"
+    },
+    {
+     "nom": "Accessibilité web",
+     "categorie": "Frontend"
+    },
+    {
+     "nom": "Mobile First / Responsive Design",
+     "categorie": "Frontend"
+    },
+    {
+     "nom": "Sélecteurs, Événements et Animations CSS",
+     "categorie": "Frontend"
+    },
+    {
+     "nom": "Préprocesseurs CSS (SASS/SCSS)",
+     "categorie": "Frontend"
+    },
+    {
+     "nom": "CSS Architecture (BEM)",
+     "categorie": "Frontend"
+    },
+    {
+     "nom": "CSS Frameworks (Bootstrap, Tailwind CSS)",
+     "categorie": "Frontend"
+    },
+    {
+     "nom": "Flexbox",
+     "categorie": "Frontend"
+    },
+    {
+     "nom": "CSS Grid",
+     "categorie": "Frontend"
+    },
+    {
+     "nom": "Figma / Prototypes interactifs",
+     "categorie": "Frontend"
+    }
+   ]
+  },
+  {
+   "titre": "JavaScript",
+   "periode": "Octobre – Novembre 2025",
+   "competences": [
+    {
+     "nom": "JavaScript (bases)",
+     "categorie": "JavaScript"
+    },
+    {
+     "nom": "JS DOM",
+     "categorie": "JavaScript"
+    },
+    {
+     "nom": "Debugging JavaScript",
+     "categorie": "JavaScript"
+    },
+    {
+     "nom": "Events & Animations JS",
+     "categorie": "JavaScript"
+    },
+    {
+     "nom": "Callbacks",
+     "categorie": "JavaScript"
+    },
+    {
+     "nom": "Promises",
+     "categorie": "JavaScript"
+    },
+    {
+     "nom": "Event Loop",
+     "categorie": "JavaScript"
+    },
+    {
+     "nom": "Data Fetching (fetch / Axios)",
+     "categorie": "JavaScript"
+    },
+    {
+     "nom": "GSAP",
+     "categorie": "JavaScript"
+    },
+    {
+     "nom": "TypeScript",
+     "categorie": "JavaScript"
+    },
+    {
+     "nom": "Babel",
+     "categorie": "JavaScript"
+    },
+    {
+     "nom": "PWA (Progressive Web Apps)",
+     "categorie": "JavaScript"
+    }
+   ]
+  },
+  {
+   "titre": "Outils & Collaboration",
+   "periode": "Tout au long de l'année",
+   "competences": [
+    {
+     "nom": "Git Branching / Stratégies de merge",
+     "categorie": "DevOps / Outils"
+    },
+    {
+     "nom": "Git Rebase / Collaboration GitHub",
+     "categorie": "DevOps / Outils"
+    },
+    {
+     "nom": "Docker",
+     "categorie": "DevOps / Outils"
+    },
+    {
+     "nom": "GitHub Actions (CI/CD)",
+     "categorie": "DevOps / Outils"
+    },
+    {
+     "nom": "Trello / Agilité / SCRUM",
+     "categorie": "DevOps / Outils"
+    }
+   ]
+  },
+  {
+   "titre": "PHP & Backend",
+   "periode": "Novembre – Décembre 2025",
+   "competences": [
+    {
+     "nom": "PHP Bases",
+     "categorie": "PHP"
+    },
+    {
+     "nom": "PHP POO",
+     "categorie": "PHP"
+    },
+    {
+     "nom": "Composer / Twig",
+     "categorie": "PHP"
+    },
+    {
+     "nom": "MySQL / PostgreSQL",
+     "categorie": "Base de données"
+    },
+    {
+     "nom": "ORM from Scratch",
+     "categorie": "Architecture"
+    }
+   ]
+  },
+  {
+   "titre": "Laravel Framework",
+   "periode": "Janvier – Mars 2026",
+   "competences": [
+    {
+     "nom": "Laravel",
+     "categorie": "Laravel"
+    },
+    {
+     "nom": "Eloquent ORM / QueryBuilder",
+     "categorie": "Laravel"
+    },
+    {
+     "nom": "Authentication & Guards",
+     "categorie": "Laravel"
+    },
+    {
+     "nom": "RESTful API + JWT",
+     "categorie": "Laravel"
+    },
+    {
+     "nom": "Laravel Sanctum",
+     "categorie": "Laravel"
+    },
+    {
+     "nom": "WebSocket / Pusher / Real-time",
+     "categorie": "Laravel"
+    },
+    {
+     "nom": "TDD / PHPUnit / PEST",
+     "categorie": "Laravel"
+    },
+    {
+     "nom": "Laravel Queues / Octane",
+     "categorie": "Laravel"
+    },
+    {
+     "nom": "AWS / CI/CD",
+     "categorie": "Laravel"
+    }
+   ]
+  },
+  {
+   "titre": "Frontend Avancé — Vue.js",
+   "periode": "Mars – Avril 2026",
+   "competences": [
+    {
+     "nom": "Vue.js",
+     "categorie": "Frontend Avancé"
+    },
+    {
+     "nom": "Virtual DOM",
+     "categorie": "Frontend Avancé"
+    },
+    {
+     "nom": "Vue Router",
+     "categorie": "Frontend Avancé"
+    },
+    {
+     "nom": "Lifecycle Hooks Vue",
+     "categorie": "Frontend Avancé"
+    },
+    {
+     "nom": "Options API / Composition API",
+     "categorie": "Frontend Avancé"
+    },
+    {
+     "nom": "Pinia (State Management)",
+     "categorie": "Frontend Avancé"
+    },
+    {
+     "nom": "Hooks / State / Props",
+     "categorie": "Frontend Avancé"
+    }
+   ]
+  },
+  {
+   "titre": "Mobile Development",
+   "periode": "2023 – Présent",
+   "competences": [
+    {
+     "nom": "Android / Kotlin",
+     "categorie": "Mobile"
+    },
+    {
+     "nom": "Flutter / Dart",
+     "categorie": "Mobile"
+    },
+    {
+     "nom": "Firebase",
+     "categorie": "Mobile"
+    }
+   ]
+  }
+ ]
+}

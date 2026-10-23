@@ -1,0 +1,68 @@
+import argparse, json, os, random, time
+from dotenv import load_dotenv
+load_dotenv()
+from src import db, cv, hunter, brain, render, mailer
+
+def _search_cfg():
+    try:
+        return json.load(open("config/search.json", encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+def _extras(pkg):
+    return dict(contract=pkg.get("contract_type", ""), location=pkg.get("offer_location", ""),
+                summary=pkg.get("offer_summary", ""), reasons="\n".join(pkg.get("match_reasons", [])),
+                missing=", ".join(pkg.get("missing_skills", [])), reject_reason=pkg.get("reject_reason", ""))
+
+def cmd_hunt():
+    db.init()
+    cfg = _search_cfg()
+    profile = cv.load_profile()
+    qs = brain.queries(profile) + cfg.get("extra_queries", [])
+    min_score = int(os.getenv("MIN_SCORE", "60"))
+    auto = int(os.getenv("AUTO_APPROVE_MIN_SCORE", "0"))
+    blocked = {c.lower() for c in cfg.get("blocked_companies", [])}
+    for o in hunter.hunt(qs, cfg):
+        if db.seen(o["email"]):
+            continue
+        pkg = brain.package(profile, o["snippet"], o["email"])
+        extras = _extras(pkg)
+        if (pkg["company_name"] or "").lower() in blocked:
+            extras["reject_reason"] = "Entreprise bloquée dans config/search.json"
+            ok = False
+        else:
+            ok = pkg["is_valid_job_offer"] and pkg["email_is_recruitment_contact"] and pkg["score"] >= min_score
+        if not ok:
+            db.add(o["email"], pkg["company_name"], pkg["job_title"], o["url"], pkg["score"],
+                   "", "", "", "", "rejected", o["snippet"], **extras)
+            continue
+        pdf = render.make_cv(profile, pkg)
+        letter = render.make_letter(profile, pkg)
+        status = "approved" if auto and pkg["score"] >= auto else "draft"
+        db.add(o["email"], pkg["company_name"], pkg["job_title"], o["url"], pkg["score"],
+               pkg["email_subject"], pkg["email_body"], pdf, letter, status, o["snippet"], **extras)
+        print(f"[{status}] {pkg['company_name']} | {pkg['job_title']} | {pkg['score']}")
+
+def cmd_review():  # version terminal; le dashboard web fait la même chose
+    db.init()
+    for j in db.by_status("draft"):
+        print("\n" + "=" * 70)
+        print(f"{j['company']} — {j['title']} | score {j['score']}\nTo: {j['email']}\nURL: {j['url']}\nCV: {j['pdf']}\nLettre: {j['letter']}")
+        print(f"\nSujet: {j['subject']}\n\n{j['body']}")
+        a = input("\n[a]pprouver / [r]ejeter / [Entrée] plus tard : ").strip().lower()
+        if a == "a": db.set_status(j["id"], "approved")
+        elif a == "r": db.set_status(j["id"], "rejected")
+
+def cmd_send():
+    db.init()
+    name = cv.load_profile()["name"]
+    left = int(os.getenv("DAILY_LIMIT", "10")) - db.sent_today()
+    for j in db.by_status("approved")[:max(left, 0)]:
+        ok, err = mailer.send_job(j, name)
+        print("✅ envoyé à" if ok else f"❌ échec ({err}) pour", j["email"])
+        time.sleep(random.randint(30, 90))
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("cmd", choices=["hunt", "review", "send"])
+    {"hunt": cmd_hunt, "review": cmd_review, "send": cmd_send}[ap.parse_args().cmd]()

@@ -1,0 +1,197 @@
+{
+ "name": "Abderrazak Errifaouy",
+ "title": "Développeur Full Stack",
+ "email": "abdrzakrifawi@gmail.com",
+ "phone": "+212 656 561 323",
+ "location": "Casablanca, Maroc",
+ "linkedin": "abderrazak-errifaouy",
+ "github": "abderrazakerrifaouy",
+ "summary": "Développeur Full Stack (Laravel, Vue.js, Android/Kotlin, Flutter), en formation Full Stack à YouCode (UM6P) après un diplôme en Développement Digital (parcours Mobile). Plus de 10 projets réalisés, avec une forte appétence pour l'architecture MVC/MVVM, les API REST, le travail en équipe Agile et le machine learning.",
+ "skills": [],
+ "skills_by_category": {
+  "Backend": [
+   "Laravel",
+   "PHP 8",
+   "REST API",
+   "Sanctum",
+   "Queues",
+   "Events",
+   "Node.js"
+  ],
+  "Frontend": [
+   "Vue.js 3",
+   "Tailwind CSS",
+   "Blade",
+   "JavaScript",
+   "HTML5",
+   "CSS3"
+  ],
+  "Mobile": [
+   "Android/Kotlin",
+   "Flutter",
+   "MVVM",
+   "Firebase",
+   "Firestore"
+  ],
+  "Base de données & Outils": [
+   "PostgreSQL",
+   "MySQL",
+   "Docker",
+   "Git/GitHub",
+   "Linux",
+   "Postman"
+  ],
+  "Sécurité": [
+   "Nmap",
+   "Metasploit",
+   "Wireshark"
+  ]
+ },
+ "experiences": [],
+ "projects": [
+  {
+   "name": "EcoShop API",
+   "stack": [
+    "Laravel",
+    "Sanctum",
+    "Queues",
+    "PostgreSQL",
+    "Docker"
+   ],
+   "description": "API REST performante couvrant commandes, produits et paiements. Jobs asynchrones via Laravel Queues ; authentification Sanctum ; workers de queue ; déploiement Dockerisé.",
+   "year": "2026"
+  },
+  {
+   "name": "BladeLink — Gestion BarberShop",
+   "stack": [
+    "Android",
+    "Kotlin",
+    "Firebase",
+    "Firestore",
+    "Notifications push"
+   ],
+   "description": "Application de réservation avec notifications en temps réel, synchronisation Firestore offline-first et panneau d'administration. Architecture MVVM, LiveData, Repository Pattern.",
+   "year": "2025"
+  },
+  {
+   "name": "SimplonLine — Système pédagogique",
+   "stack": [
+    "Laravel",
+    "Vue.js",
+    "Tailwind CSS",
+    "PostgreSQL"
+   ],
+   "description": "LMS interne : suivi de sprints, évaluation des compétences et présence. Rôles Admin / Formateur / Apprenant (RBAC). SPA Vue.js + API Laravel, architecture MVC.",
+   "year": "2026"
+  },
+  {
+   "name": "BrainScan — Détection de tumeurs cérébrales",
+   "stack": [
+    "Python",
+    "TensorFlow",
+    "Keras",
+    "OpenCV",
+    "Streamlit"
+   ],
+   "description": "Détection du cancer cérébral à partir d'images IRM avec un réseau de neurones convolutif (CNN) ; prétraitement d'images avec OpenCV et interface Streamlit.",
+   "year": "2026"
+  },
+  {
+   "name": "Système de prédiction du risque de diabète",
+   "stack": [
+    "Python",
+    "Scikit-learn",
+    "KMeans",
+    "MLflow",
+    "Airflow",
+    "FastAPI",
+    "Streamlit",
+    "Docker"
+   ],
+   "description": "Système intelligent de prédiction du risque de diabète : clustering KMeans et classification, suivi des expériences avec MLflow, orchestration Airflow, API FastAPI, interface Streamlit, conteneurisation Docker.",
+   "year": "2026"
+  },
+  {
+   "name": "M-t-oRisk — Pipeline ETL météo",
+   "stack": [
+    "Python",
+    "Open-Meteo API",
+    "ETL"
+   ],
+   "description": "Pipeline ETL : extraction depuis l'API Open-Meteo, couches bronze/silver et calcul d'un score de risque météo.",
+   "year": "2026"
+  },
+  {
+   "name": "DeliveryETA — Prédiction du temps de livraison",
+   "stack": [
+    "Python",
+    "Pandas"
+   ],
+   "description": "Prédiction du temps de livraison sur un dataset de livraison de repas : nettoyage des données et analyse exploratoire.",
+   "year": "2026"
+  }
+ ],
+ "projects_note": "10+ au total",
+ "education": [
+  {
+   "title": "Développement Web Full Stack",
+   "period": "2026 – Présent",
+   "org": "YouCode — École Entreprise (UM6P)",
+   "bullets": [
+    "Formation orientée projets : PHP/Laravel, Vue.js, REST API",
+    "Architecture MVC, bases de données relationnelles, Git collaboratif",
+    "Méthodologie Agile avec projets en équipe"
+   ]
+  },
+  {
+   "title": "Diplôme Développement Digital — Parcours Mobile",
+   "period": "2024 – 2026",
+   "org": "NTIC / OFPPT",
+   "bullets": [
+    "Android Kotlin, Flutter multiplateforme, Firebase/Firestore",
+    "Architecture MVVM, LiveData, gestion d'état réactive",
+    "Projet de fin d'année en contexte professionnel"
+   ]
+  }
+ ],
+ "certifications": [
+  {
+   "title": "Penetration Testing",
+   "period": "2025 – 2026",
+   "org": "NTIC / OFPPT",
+   "bullets": [
+    "Formation pratique en pentest et évaluation des vulnérabilités",
+    "Utilisation d'outils : Nmap, Metasploit, Wireshark",
+    "Techniques : scan réseau, énumération, exploitation"
+   ]
+  }
+ ],
+ "languages": [
+  {
+   "name": "Arabe",
+   "level": "Natif"
+  },
+  {
+   "name": "Français",
+   "level": "A2"
+  },
+  {
+   "name": "Anglais",
+   "level": "A2"
+  }
+ ],
+ "soft_skills": [
+  "Résolution de problèmes",
+  "Travail en équipe",
+  "Autonomie & initiative",
+  "Agile / Scrum",
+  "Communication claire",
+  "Veille technologique"
+ ],
+ "hobbies": [
+  "Échecs",
+  "Open Source",
+  "Algorithmes",
+  "Veille Tech"
+ ]
+}

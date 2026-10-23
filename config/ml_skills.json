@@ -1,0 +1,40 @@
+{
+ "Python & Data": [
+  "Python",
+  "NumPy",
+  "Pandas",
+  "Matplotlib / Seaborn",
+  "Data Cleaning",
+  "Analyse exploratoire (EDA)",
+  "Feature Engineering",
+  "Data Transformation"
+ ],
+ "Machine Learning": [
+  "Scikit-learn",
+  "Régression linéaire / logistique",
+  "KNN",
+  "Arbres de décision / Random Forest",
+  "SVM",
+  "Gradient Boosting / XGBoost",
+  "Classification",
+  "Clustering (KMeans, DBSCAN)",
+  "PCA / Réduction de dimension",
+  "Évaluation de modèles (cross-validation, F1, ROC-AUC, RMSE)"
+ ],
+ "Deep Learning & Vision": [
+  "Réseaux de neurones",
+  "CNN",
+  "TensorFlow / Keras",
+  "OpenCV",
+  "Computer Vision (traitement d'images)"
+ ],
+ "MLOps & Data Engineering": [
+  "MLflow",
+  "Airflow",
+  "FastAPI",
+  "Streamlit",
+  "Pipelines ETL",
+  "Data Engineering",
+  "Cycle de vie IA / MLOps"
+ ]
+}

@@ -1,0 +1,31 @@
+services:
+  airflow:
+    build: .
+    command: standalone
+    ports: ["127.0.0.1:8080:8080"]
+    env_file: .env
+    environment:
+      PYTHONPATH: /opt/airflow/app
+      TZ: Africa/Casablanca
+      AIRFLOW__CORE__DEFAULT_TIMEZONE: Africa/Casablanca
+      AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "False"
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: sqlite:////opt/airflow/app/data/airflow.db
+    volumes:
+      - ./dags:/opt/airflow/dags
+      - ./:/opt/airflow/app
+    restart: unless-stopped
+
+  dashboard:
+    build:
+      context: .
+      dockerfile: Dockerfile.dashboard
+    user: "${AIRFLOW_UID:-50000}:0"
+    ports: ["127.0.0.1:8501:8501"]
+    env_file: .env
+    environment:
+      HOME: /tmp
+      TZ: Africa/Casablanca
+    volumes:
+      - ./:/app
+    restart: unless-stopped
