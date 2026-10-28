@@ -16,6 +16,8 @@ def _extras(pkg):
 
 def cmd_hunt():
     db.init()
+    MAX_OFFERS = 4
+    valid_offers = 0
     cfg = _search_cfg()
     profile = cv.load_profile()
     qs = brain.queries(profile) + cfg.get("extra_queries", [])
@@ -23,9 +25,15 @@ def cmd_hunt():
     auto = int(os.getenv("AUTO_APPROVE_MIN_SCORE", "0"))
     blocked = {c.lower() for c in cfg.get("blocked_companies", [])}
     for o in hunter.hunt(qs, cfg):
+        if valid_offers >= MAX_OFFERS:
+            break
         if db.seen(o["email"]):
             continue
-        pkg = brain.package(profile, o["snippet"], o["email"])
+        try:
+            pkg = brain.package(profile, o["snippet"], o["email"])
+        except Exception as e:
+            print(f"[Brain] Offre ignorée après échec du packaging: {e}")
+            continue
         extras = _extras(pkg)
         if (pkg["company_name"] or "").lower() in blocked:
             extras["reject_reason"] = "Entreprise bloquée dans config/search.json"
@@ -41,7 +49,10 @@ def cmd_hunt():
         status = "approved" if auto and pkg["score"] >= auto else "draft"
         db.add(o["email"], pkg["company_name"], pkg["job_title"], o["url"], pkg["score"],
                pkg["email_subject"], pkg["email_body"], pdf, letter, status, o["snippet"], **extras)
+        valid_offers += 1
         print(f"[{status}] {pkg['company_name']} | {pkg['job_title']} | {pkg['score']}")
+        if valid_offers >= MAX_OFFERS:
+            break
 
 def cmd_review():  # version terminal; le dashboard web fait la même chose
     db.init()

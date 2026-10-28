@@ -5,12 +5,7 @@ from pydantic import BaseModel
 from google import genai
 from google.genai import types, errors
 
-# القائمة تحتوي على النموذج الأساسي ونماذج احتياطية في حال وجود ضغط (503)
-MODELS = [
-    os.getenv("GEMINI_MODEL", "gemini-3.8-flash"),
-    "gemini-2.5-pro",
-    "gemini-2.0-flash",
-]
+MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
 
 def _gen(prompt, schema, temp=0.2):
     client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
@@ -23,25 +18,21 @@ def _gen(prompt, schema, temp=0.2):
     )
 
     last_error = None
-    # المحاولة حتى 5 مرات لتفادي أخطاء 503 (High Demand) و 429 (Rate Limit)
-    for attempt in range(5):
-        # اختيار النموذج الأساسي في أول محاولتين، ثم التبديل للاحتياطي إذا استمر الضغط
-        model_name = MODELS[0] if attempt < 2 else MODELS[attempt % len(MODELS)]
+    for attempt in range(8):
         try:
             r = client.models.generate_content(
-                model=model_name,
+                model=MODEL,
                 contents=prompt,
                 config=config,
             )
-            # تهدئة بسيطة (ثانيتين) بعد كل طلب ناجح لتجنب حظر الكثافة
-            time.sleep(2)
+            time.sleep(3)
             return json.loads(r.text)
             
         except errors.APIError as e:
             last_error = e
             if e.code in (503, 429, 500):
-                wait_time = (attempt + 1) * 10  # ينتظر 10 ثوانٍ، ثم 20، ثم 30...
-                print(f"[Brain] السيرفر مشغول ({e.code}) على {model_name}. إعادة المحاولة بعد {wait_time} ثانية...")
+                wait_time = (attempt + 1) * 15
+                print(f"[Brain] Erreur serveur ({e.code}). Nouvelle tentative après {wait_time} secondes...")
                 time.sleep(wait_time)
             else:
                 raise e
@@ -112,7 +103,7 @@ def queries(profile):
         "projects": [p["name"] for p in profile.get("projects", [])],
         "location": profile.get("location"),
     }
-    p = f"""Génère 8 requêtes de recherche web courtes pour trouver des offres d'emploi/stage RÉCENTES
+    p = f"""Génère 4 requêtes de recherche web courtes pour trouver des offres d'emploi/stage RÉCENTES
 (Maroc, Casablanca en priorité, ou remote) qui mentionnent une adresse email de candidature.
 Varie les angles: développeur Full Stack Laravel/Vue.js, développeur mobile Android/Kotlin/Flutter, et Data/ML/IA (stage ou junior).
 Exemple: stage "Laravel" Casablanca candidature email "@"
