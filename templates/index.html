@@ -1,0 +1,47 @@
+{% extends 'base.html' %}
+{% block head %}{% if latest and latest.status == 'running' %}<meta http-equiv="refresh" content="5">{% endif %}{% endblock %}
+{% block content %}
+<div class="page-title">
+  <h1>Candidatures</h1>
+  <div class="actions">
+    <form method="post" action="{{ url_for('search') }}">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button {% if latest and latest.status == 'running' %}disabled{% endif %}>Rechercher des offres</button>
+    </form>
+    <a class="button secondary" href="{{ url_for('new_job') }}">Ajouter une offre</a>
+  </div>
+</div>
+<section class="search" aria-label="État de la recherche">
+  {% if latest and latest.status == 'running' %}
+    <p role="status"><strong>Recherche en cours</strong> · Cette page se rafraîchit toutes les 5 secondes.</p>
+  {% elif latest %}
+    <p><strong>{{ 'Recherche interrompue' if latest.status == 'error' else 'Dernière recherche' }}</strong> · {{ latest.detail }}</p>
+  {% else %}
+    <p><strong>Aucune recherche lancée.</strong> Lance une recherche ou ajoute directement une annonce.</p>
+  {% endif %}
+  {% if schedule %}<p class="muted">Recherche planifiée chaque jour à {{ '%02d'|format(hour) }}:00, heure du Maroc.</p>{% endif %}
+</section>
+{% if records %}
+<div class="table-wrap"><table>
+  <thead><tr><th scope="col">Poste</th><th scope="col">Entreprise</th><th scope="col">Score</th><th scope="col">Statut</th><th scope="col">Dossier</th></tr></thead>
+  <tbody>{% for job in records %}
+  <tr>
+    <td><a href="{{ url_for('details', job_id=job.id) }}">{{ job.title }}</a></td>
+    <td>{{ job.company or '—' }}</td>
+    <td>{{ job.score }}/100</td>
+    <td><span class="status {{ job.status }}">{{ 'Démo' if job.origin == 'demo' else labels[job.status] }}</span></td>
+    <td><a href="{{ url_for('document', job_id=job.id, kind='cv') }}">CV</a><span class="divider"> · </span><a href="{{ url_for('document', job_id=job.id, kind='letter') }}">Lettre</a></td>
+  </tr>
+  {% endfor %}</tbody>
+</table></div>
+{% else %}
+<section class="empty">
+  <h2>Aucun dossier préparé</h2>
+  <p>Génère un CV et une lettre avec une annonce fictive pour tester le parcours.</p>
+  <form method="post" action="{{ url_for('new_job') }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="demo" value="1">
+    <button class="secondary">Tester avec l’offre de démo</button>
+  </form>
+</section>
+{% endif %}
+{% endblock %}

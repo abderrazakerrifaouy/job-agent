@@ -1,9 +1,11 @@
 {
- "extra_queries": [],
- "blocked_emails": [],
- "blocked_domains": [],
- "blocked_companies": [],
- "max_requests": 40,
- "max_results_per_query": 10,
- "request_delay": 2
+  "queries": [
+    "développeur full stack web junior stage Maroc site:emploi.ma",
+    "développeur fullstack junior Maroc site:rekrute.com",
+    "stage développeur IA Maroc site:stagiaires.ma",
+    "développeur Python IA junior site:ma.linkedin.com/jobs/view"
+  ],
+  "blocked_emails": [],
+  "blocked_domains": [],
+  "blocked_companies": []
 }

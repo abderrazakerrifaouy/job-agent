@@ -1,42 +1,40 @@
-# Job Agent
+# Job Agent v2
 
-Job Agent cherche des offres junior et des stages, évalue leur pertinence avec Gemini et prépare un CV, une lettre de motivation et un email pour chaque annonce retenue.
+Une interface locale pour chercher des offres junior au Maroc, générer un CV et une lettre PDF pour chaque annonce, puis envoyer une candidature par email. Le score et le contenu des documents sont construits à partir de l’annonce et du profil validé. Le logiciel fonctionne sans compte Gemini.
 
-## Démarrage
+## Démarrage sur Windows
 
-1. Copie `.env.example` vers `.env` puis renseigne `GEMINI_API_KEY`, `USER_EMAIL` et `USER_EMAIL_PASSWORD` avec ton mot de passe d'application Gmail. Sous Linux, ajoute `AIRFLOW_UID` avec la valeur de `id -u`.
-2. Relis `config/profile.json`, la source de ton CV. Les compétences du programme YouCode et du fichier ML sont fusionnées avec celles du profil.
-3. Lance `docker compose up --build -d`. Le dashboard est disponible sur http://localhost:8501 et Airflow sur http://localhost:8080. Le DAG `job_hunter` tourne tous les jours à 09 h, heure de Casablanca.
+Depuis le dossier de ce projet avec Docker Desktop ouvert :
 
-## Préparer et envoyer des candidatures
-
-| Commande | Effet |
-| --- | --- |
-| `docker compose exec -w /opt/airflow/app airflow python main.py hunt` | Recherche et prépare les candidatures. |
-| `docker compose exec -w /opt/airflow/app airflow python main.py send` | Envoie la file approuvée, jusqu'à la limite journalière. |
-| `docker compose exec -w /opt/airflow/app airflow python main.py run` | Lance la recherche puis traite la file approuvée, même si la recherche échoue. |
-
-Avec `AUTO_APPROVE_MIN_SCORE=0`, approuve les brouillons dans le dashboard. Pour envoyer automatiquement les nouvelles candidatures dont le score atteint 85, mets `AUTO_APPROVE_MIN_SCORE=85` dans `.env` puis lance `docker compose up -d`. Le DAG suivant traite la file. La commande `run` la traite immédiatement.
-
-Le dashboard propose aussi un envoi immédiat après confirmation. Les deux modes joignent le CV et la lettre PDF et partagent la même limite `DAILY_LIMIT`. Lorsqu'il y a un formulaire de candidature sans email confirmé, les PDF et le lien restent disponibles dans le dashboard. Si le statut est `uncertain` ou si `sending` persiste après un arrêt, vérifie la livraison dans le dossier Envoyés de Gmail.
-
-## Limites et réglages
-
-- `MAX_OFFERS` limite le nombre de dossiers générés. `MAX_ANALYSES` limite le nombre d'annonces analysées par exécution, y compris celles qui sont écartées.
-- `GEMINI_MODEL` permet de sélectionner le modèle disponible sur ton projet. Les limites par minute déclenchent un nombre borné de tentatives avec `Retry-After` ou le délai fourni par Gemini. Un quota journalier atteint arrête la recherche. Le DAG peut retenter une fois après 10 minutes lors d'une panne temporaire.
-- `GEMINI_CACHE_TTL` et `GEMINI_CACHE_PATH` règlent le cache local des réponses validées. La création des requêtes de recherche fonctionne sans appel Gemini.
-- `config/search.json` accepte `extra_queries`, `blocked_emails`, `blocked_domains` et `blocked_companies`. Le budget `max_requests` compte les appels du projet aux sources de recherche et les téléchargements d'annonces. `MAX_REQUESTS`, `REQUEST_DELAY` et `MAX_RETRIES` contrôlent les requêtes web.
-- Les documents se trouvent dans `data/generated_cvs`. Le CV source reste dans `config/profile.json`. L'ancien fichier `data/jobs.db` est migré automatiquement et la déduplication utilise le lien de l'annonce.
-
-Pour diagnostiquer Gemini, consulte le journal de la tâche `hunt` dans Airflow. Tu peux vérifier la présence de la variable dans le conteneur sans afficher sa valeur.
-
-```sh
-docker compose exec airflow python -c "import os; print('GEMINI_API_KEY définie:', bool(os.getenv('GEMINI_API_KEY')))"
-docker compose exec airflow getent hosts generativelanguage.googleapis.com
+```powershell
+docker compose up --build -d
 ```
+
+Ouvre [Job Agent](http://localhost:8502) et clique sur **Tester avec l’offre de démo**. Tu peux ouvrir les deux PDF dès le premier lancement. La démo n’a aucune adresse de recrutement. Pour chercher de vraies offres, clique sur **Rechercher des offres**. Le bilan indique combien d’annonces ont été examinées et combien de dossiers ont été créés. Tu peux aussi coller une annonce via **Ajouter une offre**.
+
+La V2 utilise le port 8502 par défaut. Si ce port est occupé, règle `APP_PORT` dans `.env` puis relance Compose. Avec Windows et Python, tu peux aussi utiliser `python -m pip install -r requirements.txt` puis `python app.py`.
+
+## Profil et recherche
+
+- `config/profile.json` est la source utilisée pour le CV. Vérifie les coordonnées, compétences, expériences et projets.
+- `config/search.json` contient les requêtes. La recherche prend en charge les pages d’annonces ReKrute, Emploi.ma, Stagiaires.ma et LinkedIn. Un résultat indexé suffisamment détaillé peut rester utile quand la page est protégée. Les recherches infructueuses sont signalées dans le tableau de bord.
+- Le texte de l’offre sert à sélectionner et ordonner les compétences et les projets existants. Le score local privilégie les correspondances et les intitulés junior.
+- Le fichier `data/job_agent_v2.sqlite` contient les nouveaux dossiers et leurs PDF. L’ancienne base `data/jobs.db` reste disponible avec la version précédente. Les anciens dossiers ne sont pas importés par défaut.
+
+## Envoi Gmail
+
+Si tu as déjà un fichier `.env`, conserve-le et vérifie les paramètres d’envoi. Sinon, copie `.env.example` vers `.env`. Renseigne `USER_EMAIL` et `USER_EMAIL_PASSWORD` avec un mot de passe d’application Gmail, puis applique la configuration avec `docker compose up -d`.
+
+- **Envoyer maintenant** envoie l’email que tu vois à l’écran avec les deux PDF. **Approuver** ajoute la candidature à la file planifiée.
+- Les offres sans email gardent leur lien de candidature et leurs documents. Les adresses annoncées doivent être liées à l’instruction de candidature pour être retenues automatiquement.
+- Le service recherche les offres et traite les candidatures approuvées chaque jour à **09:00 heure du Maroc**. Le service doit rester en marche. Modifie `SEARCH_HOUR` ou règle `SCHEDULE_ENABLED=0` pour lancer tes recherches à la demande.
+- `AUTO_APPROVE_MIN_SCORE=0` laisse les nouvelles candidatures à vérifier. Une valeur comme `85` active l’approbation automatique pour les résultats dont le score atteint le seuil et dont l’email et les compétences correspondantes ont été trouvés. `DAILY_LIMIT` s’applique aux envois manuels et planifiés.
+
+En cas d’erreur de démarrage, consulte `docker compose logs --tail=80 agent`.
 
 ## Tests
 
-```sh
+```powershell
+python -m pip install -r requirements-dev.txt
 python -m unittest discover -s tests -v
 ```

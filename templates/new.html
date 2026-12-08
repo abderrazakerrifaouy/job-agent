@@ -1,0 +1,16 @@
+{% extends 'base.html' %}
+{% block title %}Ajouter une offre · Job Agent{% endblock %}
+{% block content %}
+<div class="form-width">
+<h1>Ajouter une offre</h1>
+<form class="panel fields" method="post">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label>Intitulé du poste<input name="title" value="{{ form.title or '' }}" required maxlength="180"></label>
+  <label>Entreprise<input name="company" value="{{ form.company or '' }}" maxlength="140"></label>
+  <label>Lien de candidature<input type="url" name="url" value="{{ form.url or '' }}"></label>
+  <label>Email de recrutement <small>Facultatif</small><input type="email" name="email" value="{{ form.email or '' }}"></label>
+  <label>Description de l’offre<textarea name="description" rows="8" minlength="40" maxlength="14000" required>{{ form.description or '' }}</textarea></label>
+  <button>Générer le CV et la lettre</button>
+</form>
+</div>
+{% endblock %}
