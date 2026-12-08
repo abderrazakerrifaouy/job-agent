@@ -2,6 +2,7 @@ import argparse, json, os, random, time
 from dotenv import load_dotenv
 load_dotenv()
 from src import db, cv, hunter, brain, render, mailer
+from src.offers import validate_offer
 
 def _search_cfg():
     try:
@@ -16,7 +17,7 @@ def _extras(pkg):
 
 def cmd_hunt():
     db.init()
-    MAX_OFFERS = 4
+    max_offers = int(os.getenv("MAX_OFFERS", "4"))
     valid_offers = 0
     cfg = _search_cfg()
     profile = cv.load_profile()
@@ -25,33 +26,55 @@ def cmd_hunt():
     auto = int(os.getenv("AUTO_APPROVE_MIN_SCORE", "0"))
     blocked = {c.lower() for c in cfg.get("blocked_companies", [])}
     for o in hunter.hunt(qs, cfg):
-        if valid_offers >= MAX_OFFERS:
+        if valid_offers >= max_offers:
             break
-        if db.seen(o["email"]):
+        existing = db.all_jobs()
+        validation = validate_offer(
+            o,
+            seen_urls=[j.get("url", "") for j in existing],
+            seen_emails=[j.get("email", "") for j in existing],
+        )
+        if validation["status"] != "valid":
+            db.add(o.get("email", ""), "", "", o.get("url", ""), 0, "", "", "", "",
+                   "rejected" if validation["status"] != "incomplete" else "incomplete",
+                   o.get("snippet", ""), offer_status=validation["status"],
+                   validation_reason=validation["reason"], application_url=o.get("application_url", ""))
             continue
         try:
             pkg = brain.package(profile, o["snippet"], o["email"])
-        except Exception as e:
-            print(f"[Brain] Offre ignorée après échec du packaging: {e}")
+        except brain.BrainError as e:
+            print(f"[Brain] Offre ignorée après échec du packaging ({type(e).__name__}): {e}")
             continue
+        pkg["offer_url"] = o.get("url", "")
         extras = _extras(pkg)
+        extras["offer_status"] = "valid"
+        extras["application_url"] = o.get("application_url", "")
         if (pkg["company_name"] or "").lower() in blocked:
             extras["reject_reason"] = "Entreprise bloquée dans config/search.json"
             ok = False
         else:
-            ok = pkg["is_valid_job_offer"] and pkg["email_is_recruitment_contact"] and pkg["score"] >= min_score
+            ok = pkg["is_valid_job_offer"] and pkg["score"] >= min_score
+            if o.get("email") and not pkg["email_is_recruitment_contact"]:
+                ok = False
         if not ok:
+            extras["offer_status"] = "invalid"
+            extras["validation_reason"] = extras["reject_reason"] or pkg.get(
+                "reject_reason", "L'offre ne respecte pas les critères de validité."
+            )
             db.add(o["email"], pkg["company_name"], pkg["job_title"], o["url"], pkg["score"],
                    "", "", "", "", "rejected", o["snippet"], **extras)
             continue
         pdf = render.make_cv(profile, pkg)
         letter = render.make_letter(profile, pkg)
-        status = "approved" if auto and pkg["score"] >= auto else "draft"
+        status = "approved" if o.get("email") and auto and pkg["score"] >= auto else "draft"
+        if not o.get("email"):
+            status = "incomplete"
+            extras["validation_reason"] = "Lien de candidature conservé; aucun email inventé."
         db.add(o["email"], pkg["company_name"], pkg["job_title"], o["url"], pkg["score"],
                pkg["email_subject"], pkg["email_body"], pdf, letter, status, o["snippet"], **extras)
         valid_offers += 1
         print(f"[{status}] {pkg['company_name']} | {pkg['job_title']} | {pkg['score']}")
-        if valid_offers >= MAX_OFFERS:
+        if valid_offers >= max_offers:
             break
 
 def cmd_review():  # version terminal; le dashboard web fait la même chose

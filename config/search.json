@@ -2,5 +2,8 @@
  "extra_queries": [],
  "blocked_emails": [],
  "blocked_domains": [],
- "blocked_companies": []
+ "blocked_companies": [],
+ "max_requests": 40,
+ "max_results_per_query": 10,
+ "request_delay": 2
 }

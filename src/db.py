@@ -1,7 +1,8 @@
 import os, sqlite3
 
 DB = os.getenv("DB_PATH", "data/jobs.db")
-EXTRA = ("contract", "location", "summary", "reasons", "missing", "reject_reason")
+EXTRA = ("contract", "location", "summary", "reasons", "missing", "reject_reason",
+         "offer_status", "validation_reason", "application_url")
 
 def _c():
     os.makedirs(os.path.dirname(DB) or ".", exist_ok=True)
@@ -15,7 +16,8 @@ def init():
             id INTEGER PRIMARY KEY, email TEXT UNIQUE, company TEXT, title TEXT, url TEXT, score INT,
             subject TEXT, body TEXT, pdf TEXT, letter TEXT, offer TEXT, error TEXT,
             contract TEXT, location TEXT, summary TEXT, reasons TEXT, missing TEXT, reject_reason TEXT,
-            status TEXT DEFAULT 'draft', updated TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""")
+            status TEXT DEFAULT 'draft', updated TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            offer_status TEXT DEFAULT 'valid', validation_reason TEXT, application_url TEXT)""")
         cols = {r[1] for r in c.execute("PRAGMA table_info(jobs)")}
         for col in ("letter", "offer", "error") + EXTRA:
             if col not in cols:
@@ -25,9 +27,15 @@ def seen(email):
     with _c() as c:
         return c.execute("SELECT 1 FROM jobs WHERE email=?", (email.lower(),)).fetchone() is not None
 
+def seen_offer(url="", email=""):
+    with _c() as c:
+        if email and c.execute("SELECT 1 FROM jobs WHERE lower(email)=?", (email.lower(),)).fetchone():
+            return True
+        return bool(url and c.execute("SELECT 1 FROM jobs WHERE url=?", (url,)).fetchone())
+
 def add(email, company, title, url, score, subject, body, pdf, letter, status, offer="", **extra):
     cols = ["email", "company", "title", "url", "score", "subject", "body", "pdf", "letter", "offer", "status"]
-    vals = [email.lower(), company, title, url, score, subject, body, pdf, letter, offer, status]
+    vals = [email.lower() if email else None, company, title, url, score, subject, body, pdf, letter, offer, status]
     for k, v in extra.items():
         if k in EXTRA:
             cols.append(k)

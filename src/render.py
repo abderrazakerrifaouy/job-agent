@@ -1,4 +1,4 @@
-import base64, os, re
+import base64, hashlib, os, re
 from datetime import date
 from jinja2 import Template
 from weasyprint import HTML
@@ -15,6 +15,7 @@ body{font-family:'Lato','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:9.
 .ph img{width:26mm;height:26mm;border-radius:50%;border:1mm solid {{gold}};margin-right:7mm}
 h1{margin:0;font-size:22pt}.role{color:#e0b867;font-weight:bold;font-size:12pt;text-transform:uppercase;margin:1mm 0 2mm}
 .ct{color:#e0b867;font-size:8.3pt}
+.summary{margin:3mm 14mm 0;color:#333}
 .cols{border-collapse:collapse;width:100%;margin-top:4mm}
 .left{width:32%;vertical-align:top;padding:0 5mm 0 14mm}.right{vertical-align:top;padding:0 14mm 0 3mm}
 h2{font-size:10.5pt;color:{{navy}};text-transform:uppercase;border-left:2mm solid {{gold}};border-bottom:.3mm solid {{gold}};padding:0 0 1mm 2mm;margin:4mm 0 2mm}
@@ -32,6 +33,7 @@ ul{margin:.8mm 0 0 4mm;padding:0}li{margin-bottom:.6mm}
 <td><h1>{{p.name}}</h1><div class="role">{{title}}</div>
 <div class="ct">{{p.phone}} | {{email}}{% if p.linkedin %} | {{p.linkedin}}{% endif %}{% if p.github %} | {{p.github}}{% endif %}</div></td>
 </tr></table></div>
+{% if summary %}<div class="summary">{{summary}}</div>{% endif %}
 <table class="cols"><tr>
 <td class="left">
 {% if p.certifications %}<h2>Certifications</h2>{% for c in p.certifications %}<div class="it"><span class="yr">{{c.period}}</span><b class="t">{{c.title}}</b><br><span class="org">{{c.org}}</span>
@@ -90,9 +92,11 @@ def make_cv(profile, pkg, out_dir="data/generated_cvs"):
     if not projects:
         projects = [{"name": j["name"], "year": j.get("year", ""), "stack": j["stack"], "bullets": [j["description"]]} for j in profile["projects"][:3]]
     langs = [{"name": l["name"], "level": l["level"], "pct": LEVEL_PCT.get(l["level"].lower().strip(), 50)} for l in profile.get("languages", [])]
-    html = CV.render(navy=NAVY, gold=GOLD, p=profile, title=pkg["tailored_title"], skills=skills, projects=projects,
+    html = CV.render(navy=NAVY, gold=GOLD, p=profile, title=pkg["tailored_title"],
+                     summary=pkg.get("tailored_summary", ""), skills=skills, projects=projects,
                      langs=langs, photo=_photo(), email=_email(profile))
-    path = os.path.join(out_dir, f"CV_{_name(pkg['company_name'])}.pdf")
+    suffix = hashlib.sha1(f"{pkg.get('company_name','')}|{pkg.get('job_title','')}|{pkg.get('offer_url','')}".encode()).hexdigest()[:10]
+    path = os.path.join(out_dir, f"CV_{_name(pkg['company_name'])}_{suffix}.pdf")
     HTML(string=html).write_pdf(path)
     return path
 
@@ -104,6 +108,7 @@ def make_letter(profile, pkg, out_dir="data/generated_cvs"):
                          to="À l'attention du Service Recrutement" if fr else "To the Hiring Team",
                          company=pkg["company_name"], obj=pkg["letter_object"], greeting=pkg["letter_greeting"],
                          paragraphs=pkg["letter_paragraphs"], closing=pkg["letter_closing"])
-    path = os.path.join(out_dir, f"Lettre_{_name(pkg['company_name'])}.pdf")
+    suffix = hashlib.sha1(f"{pkg.get('company_name','')}|{pkg.get('job_title','')}|{pkg.get('offer_url','')}".encode()).hexdigest()[:10]
+    path = os.path.join(out_dir, f"Lettre_{_name(pkg['company_name'])}_{suffix}.pdf")
     HTML(string=html).write_pdf(path)
     return path

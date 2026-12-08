@@ -21,7 +21,7 @@ if pw and not st.session_state.get("auth"):
     st.stop()
 
 db.init()
-ICON = {"draft": "📝", "approved": "✅", "sending": "⏳", "sent": "📤", "failed": "⚠️", "rejected": "🚫"}
+ICON = {"draft": "📝", "incomplete": "🟡", "approved": "✅", "sending": "⏳", "sent": "📤", "failed": "⚠️", "rejected": "🚫"}
 
 def profile_name():
     try:
@@ -38,7 +38,7 @@ def show_pdf(path, key):
     try:
         import fitz
         for page in fitz.open(stream=data, filetype="pdf"):
-            st.image(page.get_pixmap(dpi=110).tobytes("png"), use_container_width=True)
+            st.image(page.get_pixmap(dpi=110).tobytes("png"), width="stretch")
     except Exception as e:
         st.warning(f"Aperçu indisponible : {e}")
 
@@ -56,15 +56,16 @@ with tab_jobs:
         col.metric(f"{icon} {s}", sum(1 for j in jobs if j["status"] == s))
     cols[-1].metric("Envoyés aujourd'hui", db.sent_today())
 
-    flt = st.multiselect("Statuts affichés", list(ICON), default=["draft", "approved", "sent", "failed"])
+    flt = st.multiselect("Statuts affichés", list(ICON), default=["draft", "incomplete", "approved", "sent", "failed"])
     shown = [j for j in jobs if j["status"] in flt]
     if not shown:
         st.info("Aucune candidature pour ce filtre. Lance le DAG `job_hunter` (ou `python main.py hunt`).")
     else:
         st.dataframe(
             [{"id": j["id"], "statut": f"{ICON.get(j['status'], '')} {j['status']}", "entreprise": j["company"],
-              "poste": j["title"], "score": j["score"], "email": j["email"], "date (UTC)": j["updated"]} for j in shown],
-            use_container_width=True, hide_index=True)
+              "poste": j["title"], "score": j["score"], "email": j["email"] or "—",
+              "validation": j.get("offer_status") or "—", "date (UTC)": j["updated"]} for j in shown],
+            width="stretch", hide_index=True)
         labels = {j["id"]: f"#{j['id']} · {j['company']} · {j['title']} · score {j['score']} · {j['status']}" for j in shown}
         jid = st.selectbox("Candidature", list(labels), format_func=labels.get)
         j = db.get(jid)
@@ -72,7 +73,7 @@ with tab_jobs:
         left, right = st.columns(2)
         with left:
             st.subheader(f"{j['company']} — {j['title']}")
-            st.caption(f"Score {j['score']} · {ICON.get(j['status'], '')} {j['status']} · {j['email']} · {j['updated']} UTC")
+            st.caption(f"Score {j['score']} · {ICON.get(j['status'], '')} {j['status']} · {j['email'] or 'candidature via lien'} · {j['updated']} UTC")
             if j["url"]:
                 st.markdown(f"[Voir l'annonce]({j['url']})")
             if j["error"]:
@@ -87,6 +88,8 @@ with tab_jobs:
                     st.markdown(f"**Compétences demandées que tu n'as pas :** {j['missing']}")
                 if j.get("reject_reason"):
                     st.warning(f"Rejet : {j['reject_reason']}")
+                if j.get("validation_reason"):
+                    st.info(f"Validation : {j['offer_status']} — {j['validation_reason']}")
             editable = j["status"] in ("draft", "approved", "failed")
             subject = st.text_input("Objet de l'email", j["subject"] or "", disabled=not editable, key=f"s{jid}")
             body = st.text_area("Corps de l'email", j["body"] or "", height=280, disabled=not editable, key=f"b{jid}")

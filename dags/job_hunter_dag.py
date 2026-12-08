@@ -1,6 +1,7 @@
 import os, sys
 from datetime import datetime, timedelta
 from airflow.decorators import dag, task
+from airflow.exceptions import AirflowFailException
 
 APP = "/opt/airflow/app"
 
@@ -22,7 +23,14 @@ def _load():
 def job_hunter():
     @task(execution_timeout=timedelta(hours=1))
     def hunt():
-        _load().cmd_hunt()
+        try:
+            _load().cmd_hunt()
+        except Exception as exc:
+            # Quota/auth/schema errors are permanent; network/service failures
+            # remain task failures and use Airflow's single delayed retry.
+            if exc.__class__.__name__ == "BrainPermanentError":
+                raise AirflowFailException(str(exc)) from exc
+            raise
 
     @task(execution_timeout=timedelta(hours=2))
     def send():

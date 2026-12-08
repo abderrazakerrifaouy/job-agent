@@ -1,43 +1,186 @@
-import os
+import hashlib
 import json
+import logging
+import os
+import random
 import time
+from email.utils import parsedate_to_datetime
+
+import httpx
 from pydantic import BaseModel
 from google import genai
 from google.genai import types, errors
 
+log = logging.getLogger(__name__)
 MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
 
+
+class BrainError(RuntimeError):
+    """Base error raised after Gemini could not complete a request."""
+
+
+class BrainPermanentError(BrainError):
+    """An error that should not be retried by Airflow or this process."""
+
+
+class BrainTransientError(BrainError):
+    """A network or temporary service error that may be retried later."""
+
+
+def _int_env(name, default, minimum=0):
+    try:
+        return max(int(os.getenv(name, str(default))), minimum)
+    except ValueError:
+        return default
+
+
+def _cache_path():
+    return os.getenv("GEMINI_CACHE_PATH", "data/gemini_cache.json")
+
+
+def _cache_key(prompt, schema, temp):
+    value = json.dumps(
+        {"model": MODEL, "prompt": prompt, "schema": schema.__name__, "temperature": temp},
+        ensure_ascii=False, sort_keys=True,
+    )
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _cached(key):
+    ttl = _int_env("GEMINI_CACHE_TTL", 3600)
+    if ttl == 0:
+        return None
+    try:
+        with open(_cache_path(), encoding="utf-8") as stream:
+            entry = json.load(stream).get(key)
+        if entry and time.time() - entry["created"] <= ttl:
+            log.info("[Brain] Réponse en cache utilisée (clé %s)", key[:10])
+            return entry["value"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return None
+
+
+def _store_cache(key, value):
+    path = _cache_path()
+    try:
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        try:
+            with open(path, encoding="utf-8") as stream:
+                cache = json.load(stream)
+        except (OSError, ValueError):
+            cache = {}
+        cache[key] = {"created": time.time(), "value": value}
+        with open(path, "w", encoding="utf-8") as stream:
+            json.dump(cache, stream, ensure_ascii=False)
+    except OSError as exc:
+        log.warning("[Brain] Cache non enregistré: %s", exc)
+
+
+def _retry_after(exc):
+    response = getattr(exc, "response", None)
+    headers = getattr(response, "headers", {}) or {}
+    value = headers.get("Retry-After") or headers.get("retry-after")
+    if not value:
+        return None
+    try:
+        return max(0.0, float(value))
+    except (TypeError, ValueError):
+        try:
+            return max(0.0, parsedate_to_datetime(value).timestamp() - time.time())
+        except (TypeError, ValueError, OverflowError):
+            return None
+
+
+def _api_code(exc):
+    try:
+        return int(getattr(exc, "code", 0) or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _message(exc):
+    return str(getattr(exc, "message", "") or exc).lower()
+
+
+def _is_exhausted_quota(exc):
+    message = _message(exc)
+    return any(token in message for token in (
+        "quota", "resource exhausted", "billing", "daily limit", "per day",
+    ))
+
+
+def _client():
+    timeout = _int_env("GEMINI_TIMEOUT_MS", 60000, minimum=1000)
+    # The SDK retry layer is disabled so this module owns the request budget.
+    retry_options = types.HttpRetryOptions(attempts=1)
+    http_options = types.HttpOptions(timeout=timeout, retry_options=retry_options)
+    return genai.Client(api_key=os.environ["GEMINI_API_KEY"], http_options=http_options)
+
+
 def _gen(prompt, schema, temp=0.2):
-    client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
-    
-    # تهيئة الإعدادات
+    """Generate one JSON response with bounded, observable retries."""
+    key = _cache_key(prompt, schema, temp)
+    cached = _cached(key)
+    if cached is not None:
+        return cached
+
+    client = _client()
     config = types.GenerateContentConfig(
         response_mime_type="application/json",
         response_schema=schema,
         temperature=temp,
     )
-
+    attempts = _int_env("GEMINI_MAX_ATTEMPTS", 3, minimum=1)
+    base_delay = max(float(os.getenv("GEMINI_BACKOFF_SECONDS", "5")), 0.0)
+    max_delay = max(float(os.getenv("GEMINI_MAX_BACKOFF_SECONDS", "60")), base_delay)
     last_error = None
-    for attempt in range(8):
-        try:
-            r = client.models.generate_content(
-                model=MODEL,
-                contents=prompt,
-                config=config,
-            )
-            time.sleep(3)
-            return json.loads(r.text)
-            
-        except errors.APIError as e:
-            last_error = e
-            if e.code in (503, 429, 500):
-                wait_time = (attempt + 1) * 15
-                print(f"[Brain] Erreur serveur ({e.code}). Nouvelle tentative après {wait_time} secondes...")
-                time.sleep(wait_time)
-            else:
-                raise e
 
-    raise last_error
+    for attempt in range(1, attempts + 1):
+        try:
+            response = client.models.generate_content(
+                model=MODEL, contents=prompt, config=config,
+            )
+            value = json.loads(response.text)
+            _store_cache(key, value)
+            log.info("[Brain] Gemini OK (tentative %s/%s)", attempt, attempts)
+            return value
+        except errors.APIError as exc:
+            last_error = exc
+            code = _api_code(exc)
+            if code == 429 and _is_exhausted_quota(exc):
+                raise BrainPermanentError(
+                    "Quota Gemini épuisé; aucun retry local ne sera effectué."
+                ) from exc
+            retryable = code == 429 or code >= 500
+            kind = "rate-limit" if code == 429 else "serveur"
+        except (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadTimeout, httpx.TimeoutException) as exc:
+            last_error = exc
+            retryable = True
+            kind = "réseau/DNS"
+        except OSError as exc:
+            last_error = exc
+            retryable = True
+            kind = "réseau/DNS"
+        except (json.JSONDecodeError, KeyError, TypeError) as exc:
+            raise BrainPermanentError("Réponse Gemini invalide ou incompatible avec le schéma.") from exc
+
+        if not retryable:
+            raise BrainPermanentError(f"Erreur Gemini non récupérable (HTTP {code}).") from last_error
+        if attempt >= attempts:
+            break
+        retry_after = _retry_after(last_error)
+        delay = retry_after if retry_after is not None else min(max_delay, base_delay * (2 ** (attempt - 1)))
+        delay = min(max_delay, delay + random.uniform(0, max(0.1, delay * 0.25)))
+        log.warning(
+            "[Brain] %s (tentative %s/%s); prochain essai dans %.1fs",
+            kind, attempt, attempts, delay,
+        )
+        time.sleep(delay)
+
+    raise BrainTransientError(
+        f"Gemini indisponible après {attempts} tentative(s): {last_error}"
+    ) from last_error
 
 
 class SkillGroup(BaseModel):
@@ -88,11 +231,10 @@ def extract_profile(cv_text):
     return _gen(
         "Extrais fidèlement le profil de ce CV. N'invente RIEN, ne reformule pas les faits.\n\n" + cv_text,
         Profile,
-        0.0
+        0.0,
     )
 
 
-# ---------- requêtes de recherche ----------
 class Queries(BaseModel):
     queries: list[str]
 
@@ -111,7 +253,6 @@ Profil: {json.dumps(light, ensure_ascii=False)}"""
     return _gen(p, Queries, 0.5)["queries"]
 
 
-# ---------- analyse d'une offre + génération de la candidature ----------
 class Highlight(BaseModel):
     name: str
     bullets: list[str]
