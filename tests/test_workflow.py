@@ -1,3 +1,4 @@
+import json
 import os
 import smtplib
 import sqlite3
@@ -101,6 +102,30 @@ class WorkflowTests(unittest.TestCase):
                 main.cmd_run()
             send.assert_called_once()
         self.assertEqual(len(db.by_status("sent")), 1)
+
+    def test_hunt_generates_cv_using_fallback_after_primary_503(self):
+        offer = {"url": "https://career.test/fallback", "email": "rh@company.test", "application_url": "",
+                 "snippet": "Développeur IA junior avec Python. Envoyez votre CV à rh@company.test."}
+        sdk = Mock()
+        server_error = brain.errors.ServerError(503, {"error": {"message": "Unavailable"}})
+        sdk.models.generate_content.side_effect = [server_error] * 3 + [Mock(text=json.dumps(self.package))]
+        env = {"GEMINI_FALLBACK_MODEL": brain.DEFAULT_FALLBACK_MODEL, "GEMINI_MAX_ATTEMPTS": "3",
+               "GEMINI_CACHE_TTL": "3600", "GEMINI_CACHE_PATH": str(self.directory / "cache.json")}
+        write_pdf = render._write_pdf
+        with patch.dict(os.environ, env), patch.object(main.hunter, "hunt", return_value=(o for o in [offer])), \
+             patch.object(brain, "_client", return_value=sdk), patch.object(brain.time, "sleep"), \
+             patch.object(main.cv, "load_profile", return_value=self.profile), \
+             patch.object(render, "_write_pdf",
+                          side_effect=lambda html, pkg, _, prefix: write_pdf(html, pkg, self.directory, prefix)):
+            main.cmd_hunt()
+            self.assertEqual(brain.package(self.profile, offer["snippet"], offer["email"])["score"], 95)
+
+        models = [call.kwargs["model"] for call in sdk.models.generate_content.call_args_list]
+        self.assertEqual(models, [brain.MODEL] * 3 + [brain.DEFAULT_FALLBACK_MODEL])
+        job, = db.by_status("approved")
+        self.assertTrue(Path(job["letter"]).is_file())
+        text = " ".join(page.extract_text() for page in PdfReader(job["pdf"]).pages)
+        self.assertIn("DÉVELOPPEUR IA JUNIOR", text)
 
     def add_job(self, url, status="approved"):
         return db.add("rh@company.test", "Example", "Junior", url, 90, "Candidature", "Bonjour",

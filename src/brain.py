@@ -16,6 +16,7 @@ from google.genai import types, errors
 
 log = logging.getLogger(__name__)
 MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
+DEFAULT_FALLBACK_MODEL = "gemini-3.5-flash-lite"
 
 
 class BrainError(RuntimeError):
@@ -30,6 +31,10 @@ class BrainTransientError(BrainError):
     """A network or temporary service error that may be retried later."""
 
 
+class BrainServerError(BrainTransientError):
+    """Gemini returned a server error after the local retry budget ran out."""
+
+
 def _int_env(name, default, minimum=0):
     try:
         return max(int(os.getenv(name, str(default))), minimum)
@@ -41,9 +46,9 @@ def _cache_path():
     return os.getenv("GEMINI_CACHE_PATH", "data/gemini_cache.json")
 
 
-def _cache_key(prompt, schema, temp):
+def _cache_key(model, prompt, schema, temp):
     value = json.dumps(
-        {"model": MODEL, "prompt": prompt, "schema": schema.model_json_schema(), "temperature": temp},
+        {"model": model, "prompt": prompt, "schema": schema.model_json_schema(), "temperature": temp},
         ensure_ascii=False, sort_keys=True,
     )
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
@@ -151,25 +156,41 @@ def _client():
 
 
 def _gen(prompt, schema, temp=0.2):
-    """Generate one JSON response with bounded, observable retries."""
-    key = _cache_key(prompt, schema, temp)
-    cached = _cached(key, schema)
-    if cached is not None:
-        return cached
+    """Generate validated JSON, using a second model after a persistent server error."""
+    fallback = os.getenv("GEMINI_FALLBACK_MODEL", DEFAULT_FALLBACK_MODEL).strip()
+    models = [MODEL]
+    if fallback and fallback.removeprefix("models/") != MODEL.removeprefix("models/"):
+        models.append(fallback)
+
+    keys = {model: _cache_key(model, prompt, schema, temp) for model in models}
+    for key in keys.values():
+        cached = _cached(key, schema)
+        if cached is not None:
+            return cached
 
     client = _client()
-    try:
-        return _generate(client, prompt, schema, temp, key)
-    finally:
-        client.close()
-
-
-def _generate(client, prompt, schema, temp, key):
     config = types.GenerateContentConfig(
         response_mime_type="application/json",
         response_schema=schema,
         temperature=temp,
+        automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
     )
+    try:
+        try:
+            return _generate(client, MODEL, prompt, schema, config, keys[MODEL])
+        except BrainServerError as primary_error:
+            if len(models) == 1:
+                raise
+            log.warning("[Brain] %s Essai du modèle de secours %s.", primary_error, fallback)
+            try:
+                return _generate(client, fallback, prompt, schema, config, keys[fallback])
+            except BrainError as fallback_error:
+                raise BrainTransientError(f"{primary_error} Modèle de secours {fallback}: {fallback_error}") from None
+    finally:
+        client.close()
+
+
+def _generate(client, model, prompt, schema, config, key):
     attempts = _int_env("GEMINI_MAX_ATTEMPTS", 3, minimum=1)
     base_delay = max(float(os.getenv("GEMINI_BACKOFF_SECONDS", "5")), 0.0)
     max_delay = max(float(os.getenv("GEMINI_MAX_BACKOFF_SECONDS", "60")), base_delay)
@@ -177,7 +198,7 @@ def _generate(client, prompt, schema, temp, key):
 
     for attempt in range(1, attempts + 1):
         try:
-            response = client.models.generate_content(model=MODEL, contents=prompt, config=config)
+            response = client.models.generate_content(model=model, contents=prompt, config=config)
             value = schema.model_validate_json(response.text).model_dump()
             _store_cache(key, value)
             return value
@@ -186,11 +207,13 @@ def _generate(client, prompt, schema, temp, key):
             code = _api_code(exc)
             if code == 429 and _is_exhausted_quota(exc):
                 raise BrainPermanentError("Quota Gemini journalier ou indisponible pour ce projet.") from None
-            if code != 429 and not 500 <= code < 600:
-                raise BrainPermanentError(f"Erreur Gemini HTTP {code} pour {MODEL}. Vérifie la clé et le modèle.") from None
+            server_error = 500 <= code < 600
+            if code != 429 and not server_error:
+                raise BrainPermanentError(f"Erreur Gemini HTTP {code} pour {model}. Vérifie la clé et le modèle.") from None
             kind = f"HTTP {code}"
         except (httpx.TransportError, httpx2.TransportError, OSError) as exc:
             last_error = exc
+            server_error = False
             kind = "réseau/DNS"
         except (ValidationError, ValueError, TypeError):
             raise BrainResponseError("Réponse Gemini vide ou incompatible avec le schéma.") from None
@@ -202,10 +225,11 @@ def _generate(client, prompt, schema, temp, key):
         delay = min(max_delay, backoff + random.uniform(0, backoff * 0.25))
         if retry_after is not None:
             delay = retry_after
-        log.warning("[Brain] %s (%s/%s), reprise dans %.1fs", kind, attempt, attempts, delay)
+        log.warning("[Brain] %s : %s (%s/%s), reprise dans %.1fs", model, kind, attempt, attempts, delay)
         time.sleep(delay)
 
-    raise BrainTransientError(f"Gemini indisponible ({kind}). Reprendre plus tard.") from None
+    error_type = BrainServerError if server_error else BrainTransientError
+    raise error_type(f"Gemini {model} indisponible ({kind}).") from None
 
 
 class BrainResponseError(BrainError):

@@ -24,6 +24,7 @@ Le dashboard propose aussi un envoi immédiat après confirmation. Les deux mode
 
 - `MAX_OFFERS` limite le nombre de dossiers générés. `MAX_ANALYSES` limite le nombre d'annonces analysées par exécution, y compris celles qui sont écartées.
 - `GEMINI_MODEL` permet de sélectionner le modèle disponible sur ton projet. Les limites par minute déclenchent un nombre borné de tentatives avec `Retry-After` ou le délai fourni par Gemini. Un quota journalier atteint arrête la recherche. Le DAG peut retenter une fois après 10 minutes lors d'une panne temporaire.
+- Après des erreurs serveur persistantes (`503`, `504` ou un autre `5xx`), le modèle `GEMINI_FALLBACK_MODEL` reprend la génération avec le même profil et le même schéma. Par défaut, il s'agit de `gemini-3.5-flash-lite`. Laisse cette variable vide pour désactiver le secours. `GEMINI_MAX_ATTEMPTS` s'applique à chaque modèle.
 - `GEMINI_CACHE_TTL` et `GEMINI_CACHE_PATH` règlent le cache local des réponses validées. La création des requêtes de recherche fonctionne sans appel Gemini.
 - `config/search.json` accepte `extra_queries`, `blocked_emails`, `blocked_domains` et `blocked_companies`. Le budget `max_requests` compte les appels du projet aux sources de recherche et les téléchargements d'annonces. `MAX_REQUESTS`, `REQUEST_DELAY` et `MAX_RETRIES` contrôlent les requêtes web.
 - Les documents se trouvent dans `data/generated_cvs`. Le CV source reste dans `config/profile.json`. L'ancien fichier `data/jobs.db` est migré automatiquement et la déduplication utilise le lien de l'annonce.

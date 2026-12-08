@@ -15,13 +15,14 @@ class BrainRetryTests(unittest.TestCase):
     def setUp(self):
         self.old = {key: os.environ.get(key) for key in (
             "GEMINI_MAX_ATTEMPTS", "GEMINI_BACKOFF_SECONDS",
-            "GEMINI_MAX_BACKOFF_SECONDS", "GEMINI_CACHE_TTL",
+            "GEMINI_MAX_BACKOFF_SECONDS", "GEMINI_CACHE_TTL", "GEMINI_FALLBACK_MODEL",
         )}
         os.environ.update({
             "GEMINI_MAX_ATTEMPTS": "3",
             "GEMINI_BACKOFF_SECONDS": "1",
             "GEMINI_MAX_BACKOFF_SECONDS": "5",
             "GEMINI_CACHE_TTL": "0",
+            "GEMINI_FALLBACK_MODEL": "",
         })
 
     def tearDown(self):
@@ -90,6 +91,7 @@ class BrainRetryTests(unittest.TestCase):
         self.assertEqual(client.models.generate_content.call_count, 3)
 
     def test_exhausted_quota_is_not_retried(self):
+        os.environ["GEMINI_FALLBACK_MODEL"] = brain.DEFAULT_FALLBACK_MODEL
         class FakeAPIError(Exception):
             def __init__(self):
                 self.code = 429
@@ -140,3 +142,14 @@ class BrainRetryTests(unittest.TestCase):
         self.assertEqual(result, {"ok": True})
         sleep.assert_not_called()
         client.models.generate_content.assert_called_once()
+
+    def test_both_models_can_exhaust_their_retry_budgets(self):
+        os.environ["GEMINI_FALLBACK_MODEL"] = brain.DEFAULT_FALLBACK_MODEL
+        client = Mock()
+        client.models.generate_content.side_effect = brain.errors.ServerError(503, {"error": {"message": "Unavailable"}})
+        with patch.object(brain, "_client", return_value=client), patch.object(brain.time, "sleep"):
+            with self.assertRaisesRegex(brain.BrainTransientError, brain.DEFAULT_FALLBACK_MODEL):
+                brain._gen("both-down prompt", Result)
+        models = [call.kwargs["model"] for call in client.models.generate_content.call_args_list]
+        self.assertEqual(models, [brain.MODEL] * 3 + [brain.DEFAULT_FALLBACK_MODEL] * 3)
+        client.close.assert_called_once()
