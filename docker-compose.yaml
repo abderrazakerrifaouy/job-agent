@@ -1,7 +1,8 @@
 services:
   airflow:
     build: .
-    command: standalone
+    user: "${AIRFLOW_UID:-50000}:0"
+    command: ["bash", "-c", "mkdir -p /opt/airflow/app/data && exec airflow standalone"]
     ports: ["127.0.0.1:8080:8080"]
     env_file: .env
     environment:

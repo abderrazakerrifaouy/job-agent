@@ -1,102 +1,161 @@
-import argparse, json, os, random, time
+import argparse
+import json
+import logging
+import os
+import random
+import time
+
 from dotenv import load_dotenv
+
 load_dotenv()
-from src import db, cv, hunter, brain, render, mailer
+
+from src import brain, cv, db, hunter, mailer, render
 from src.offers import validate_offer
+
+log = logging.getLogger(__name__)
+
 
 def _search_cfg():
     try:
-        return json.load(open("config/search.json", encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        with open("config/search.json", encoding="utf-8") as stream:
+            return json.load(stream)
+    except FileNotFoundError:
         return {}
 
+
 def _extras(pkg):
-    return dict(contract=pkg.get("contract_type", ""), location=pkg.get("offer_location", ""),
-                summary=pkg.get("offer_summary", ""), reasons="\n".join(pkg.get("match_reasons", [])),
-                missing=", ".join(pkg.get("missing_skills", [])), reject_reason=pkg.get("reject_reason", ""))
+    return dict(contract=pkg["contract_type"], location=pkg["offer_location"],
+                summary=pkg["offer_summary"], reasons="\n".join(pkg["match_reasons"]),
+                missing=", ".join(pkg["missing_skills"]), reject_reason=pkg["reject_reason"])
+
 
 def cmd_hunt():
     db.init()
     max_offers = int(os.getenv("MAX_OFFERS", "4"))
-    valid_offers = 0
+    max_analyses = int(os.getenv("MAX_ANALYSES", "8"))
+    if max_offers <= 0 or max_analyses <= 0:
+        return
     cfg = _search_cfg()
     profile = cv.load_profile()
-    qs = brain.queries(profile) + cfg.get("extra_queries", [])
+    queries = brain.queries(profile) + cfg.get("extra_queries", [])
     min_score = int(os.getenv("MIN_SCORE", "60"))
     auto = int(os.getenv("AUTO_APPROVE_MIN_SCORE", "0"))
-    blocked = {c.lower() for c in cfg.get("blocked_companies", [])}
-    for o in hunter.hunt(qs, cfg):
-        if valid_offers >= max_offers:
-            break
-        existing = db.all_jobs()
-        validation = validate_offer(
-            o,
-            seen_urls=[j.get("url", "") for j in existing],
-            seen_emails=[j.get("email", "") for j in existing],
-        )
-        if validation["status"] != "valid":
-            db.add(o.get("email", ""), "", "", o.get("url", ""), 0, "", "", "", "",
-                   "rejected" if validation["status"] != "incomplete" else "incomplete",
-                   o.get("snippet", ""), offer_status=validation["status"],
-                   validation_reason=validation["reason"], application_url=o.get("application_url", ""))
-            continue
-        try:
-            pkg = brain.package(profile, o["snippet"], o["email"])
-        except brain.BrainError as e:
-            print(f"[Brain] Offre ignorée après échec du packaging ({type(e).__name__}): {e}")
-            continue
-        pkg["offer_url"] = o.get("url", "")
-        extras = _extras(pkg)
-        extras["offer_status"] = "valid"
-        extras["application_url"] = o.get("application_url", "")
-        if (pkg["company_name"] or "").lower() in blocked:
-            extras["reject_reason"] = "Entreprise bloquée dans config/search.json"
-            ok = False
-        else:
-            ok = pkg["is_valid_job_offer"] and pkg["score"] >= min_score
-            if o.get("email") and not pkg["email_is_recruitment_contact"]:
-                ok = False
-        if not ok:
-            extras["offer_status"] = "invalid"
-            extras["validation_reason"] = extras["reject_reason"] or pkg.get(
-                "reject_reason", "L'offre ne respecte pas les critères de validité."
-            )
-            db.add(o["email"], pkg["company_name"], pkg["job_title"], o["url"], pkg["score"],
-                   "", "", "", "", "rejected", o["snippet"], **extras)
-            continue
+    blocked = {company.strip().casefold() for company in cfg.get("blocked_companies", [])}
+    known = db.processed_urls()
+    prepared = analyses = 0
+    offers = hunter.hunt(queries, cfg, seen_urls=known)
+    try:
+        for offer in offers:
+            validation = validate_offer(offer)
+            if validation["status"] == "valid":
+                analyses += 1
+            if _prepare_offer(offer, validation, profile, blocked, min_score, auto):
+                prepared += 1
+            if prepared >= max_offers or analyses >= max_analyses:
+                break
+    finally:
+        offers.close()
+        print(f"[HUNT] {prepared} candidature(s) préparée(s), {analyses} offre(s) analysée(s).")
+
+
+def _prepare_offer(offer, validation, profile, blocked, min_score, auto):
+    url, snippet = offer["url"], offer["snippet"]
+    email = offer["email"]
+    application_url = offer["application_url"]
+    if validation["status"] != "valid":
+        if validation["status"] != "invalid":
+            db.add(email, "", offer.get("title", ""), url, 0, "", "", "", "",
+                   "incomplete" if validation["status"] == "incomplete" else "rejected",
+                   snippet, offer_status=validation["status"], validation_reason=validation["reason"],
+                   application_url=application_url)
+        return False
+
+    try:
+        pkg = brain.package(profile, snippet, email)
+    except brain.BrainResponseError as exc:
+        log.warning("[Brain] %s : %s", url, exc)
+        return False
+    pkg["offer_url"] = url
+    extras = _extras(pkg)
+    extras.update(offer_status="valid", application_url=application_url)
+    company, title, score = pkg["company_name"], pkg["job_title"], pkg["score"]
+    if email and not pkg["email_is_recruitment_contact"]:
+        email = ""
+    reason = ""
+    if company.strip().casefold() in blocked:
+        reason = "Entreprise bloquée dans config/search.json"
+    elif not pkg["is_valid_job_offer"] or not company.strip() or not title.strip():
+        reason = pkg["reject_reason"] or "L'annonce ne décrit pas une offre exploitable."
+    elif score < min_score:
+        reason = f"Score {score} inférieur au seuil MIN_SCORE={min_score}."
+    elif not (email or application_url):
+        extras.update(offer_status="incomplete", validation_reason="Contact de recrutement non confirmé.")
+        db.add("", company, title, url, score, "", "", "", "", "incomplete", snippet, **extras)
+        return False
+    if reason:
+        extras.update(offer_status="invalid", validation_reason=reason)
+        db.add(email, company, title, url, score, "", "", "", "", "rejected", snippet, **extras)
+        return False
+
+    subject = " ".join(pkg["email_subject"].split())
+    body = pkg["email_body"].strip()
+    if not subject or not body or not any(p.strip() for p in pkg["letter_paragraphs"]):
+        log.warning("[Brain] Email ou lettre vide pour %s", url)
+        return False
+    try:
         pdf = render.make_cv(profile, pkg)
         letter = render.make_letter(profile, pkg)
-        status = "approved" if o.get("email") and auto and pkg["score"] >= auto else "draft"
-        if not o.get("email"):
-            status = "incomplete"
-            extras["validation_reason"] = "Lien de candidature conservé; aucun email inventé."
-        db.add(o["email"], pkg["company_name"], pkg["job_title"], o["url"], pkg["score"],
-               pkg["email_subject"], pkg["email_body"], pdf, letter, status, o["snippet"], **extras)
-        valid_offers += 1
-        print(f"[{status}] {pkg['company_name']} | {pkg['job_title']} | {pkg['score']}")
-        if valid_offers >= max_offers:
-            break
+    except (OSError, ValueError):
+        log.exception("[PDF] Impossible de préparer les pièces jointes pour %s", url)
+        return False
+    if email:
+        status = "approved" if auto > 0 and score >= auto else "draft"
+    else:
+        status = "incomplete"
+        extras["validation_reason"] = "Lien de candidature disponible. Aucun contact email confirmé."
+    saved = db.add(email, company, title, url, score, subject, body, pdf, letter, status, snippet, **extras)
+    if saved:
+        print(f"[{status}] {company} | {title} | {score}")
+    return saved
 
-def cmd_review():  # version terminal; le dashboard web fait la même chose
+
+def cmd_review():
     db.init()
-    for j in db.by_status("draft"):
+    for job in db.by_status("draft"):
         print("\n" + "=" * 70)
-        print(f"{j['company']} — {j['title']} | score {j['score']}\nTo: {j['email']}\nURL: {j['url']}\nCV: {j['pdf']}\nLettre: {j['letter']}")
-        print(f"\nSujet: {j['subject']}\n\n{j['body']}")
-        a = input("\n[a]pprouver / [r]ejeter / [Entrée] plus tard : ").strip().lower()
-        if a == "a": db.set_status(j["id"], "approved")
-        elif a == "r": db.set_status(j["id"], "rejected")
+        print(f"{job['company']} — {job['title']} | score {job['score']}\nTo: {job['email']}\nURL: {job['url']}\nCV: {job['pdf']}\nLettre: {job['letter']}")
+        print(f"\nSujet: {job['subject']}\n\n{job['body']}")
+        choice = input("\n[a]pprouver / [r]ejeter / [Entrée] plus tard : ").strip().lower()
+        if choice == "a":
+            db.set_status(job["id"], "approved")
+        elif choice == "r":
+            db.set_status(job["id"], "rejected")
+
 
 def cmd_send():
     db.init()
-    name = cv.load_profile()["name"]
     left = int(os.getenv("DAILY_LIMIT", "10")) - db.sent_today()
-    for j in db.by_status("approved")[:max(left, 0)]:
-        ok, err = mailer.send_job(j, name)
-        print("✅ envoyé à" if ok else f"❌ échec ({err}) pour", j["email"])
-        time.sleep(random.randint(30, 90))
+    jobs = db.by_status("approved")[:max(left, 0)]
+    if not jobs:
+        return
+    name = cv.sender_name()
+    for index, job in enumerate(jobs):
+        ok, error = mailer.send_job(job, name)
+        print("✅ envoyé à" if ok else f"❌ échec ({error}) pour", job["email"])
+        if ok and index + 1 < len(jobs):
+            time.sleep(random.randint(30, 90))
+
+
+def cmd_run():
+    try:
+        cmd_hunt()
+    finally:
+        cmd_send()
+
 
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["hunt", "review", "send"])
-    {"hunt": cmd_hunt, "review": cmd_review, "send": cmd_send}[ap.parse_args().cmd]()
+    logging.basicConfig(level=logging.INFO)
+    parser = argparse.ArgumentParser()
+    commands = {"hunt": cmd_hunt, "review": cmd_review, "send": cmd_send, "run": cmd_run}
+    parser.add_argument("cmd", choices=commands)
+    commands[parser.parse_args().cmd]()
