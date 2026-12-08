@@ -1,0 +1,45 @@
+{% extends 'base.html' %}
+{% block title %}{{ job.title }} · Job Agent{% endblock %}
+{% block content %}
+<div class="page-title"><div>
+  <h1>{{ job.title }}</h1>
+  <p class="muted">{{ job.company or 'Entreprise non renseignée' }} · {{ job.score }}/100</p>
+</div><span class="status {{ job.status }}">{{ 'Démo' if job.origin == 'demo' else labels[job.status] }}</span></div>
+{% if job.detail %}<p class="notice" role="status">{{ job.detail }}</p>{% endif %}
+<div class="details">
+<section class="panel">
+  <h2>Documents</h2>
+  {% if job.status != 'documents_pending' %}
+  <div class="actions">
+    <a class="button" href="{{ url_for('document', job_id=job.id, kind='cv') }}" target="_blank" rel="noopener">Ouvrir le CV PDF</a>
+    <a class="button secondary" href="{{ url_for('document', job_id=job.id, kind='letter') }}" target="_blank" rel="noopener">Ouvrir la lettre</a>
+  </div>
+  {% endif %}
+  {% if job.origin != 'demo' and job.status in ('documents_pending','link','review','approved','failed') %}
+  <form method="post" action="{{ url_for('generate', job_id=job.id) }}" class="generate-form">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button class="secondary">{{ 'Générer avec Gemini' if job.status == 'documents_pending' else 'Régénérer avec Gemini' }}</button>
+  </form>
+  {% endif %}
+  {% if job.url %}<p><a href="{{ job.url }}" target="_blank" rel="noopener">Voir l’annonce et postuler</a></p>{% endif %}
+  <details><summary>Description de l’offre</summary><p class="description">{{ job.description }}</p></details>
+</section>
+{% if job.status != 'documents_pending' %}<section class="panel">
+  <h2>Email de candidature</h2>
+  {% set editable = job.origin != 'demo' and job.status in ('link','review','approved','failed') %}
+  {% if not editable and job.email %}<p>Destinataire <strong>{{ job.email }}</strong></p>{% endif %}
+  <form method="post" class="fields">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% if editable %}<label>Email de recrutement<input type="email" name="email" value="{{ job.email }}"></label>{% endif %}
+    <label>Objet<input name="subject" value="{{ job.subject }}" maxlength="240" {% if not editable %}readonly{% endif %}></label>
+    <label>Message<textarea name="message" rows="8" maxlength="10000" {% if not editable %}readonly{% endif %}>{{ job.message }}</textarea></label>
+    {% if editable %}
+    <div class="actions"><button class="secondary" name="action" value="save">Enregistrer</button>
+      <button class="secondary" name="action" value="approve">Approuver</button>
+      <button name="action" value="send" onclick="return confirm('Envoyer cette candidature avec les deux PDF ?')">Envoyer maintenant</button>
+    </div>
+    {% endif %}
+  </form>
+</section>{% endif %}
+</div>
+{% endblock %}
