@@ -53,14 +53,34 @@ def save(app):
     with connection() as db:
         row = db.execute("""
             INSERT INTO applications
-            (identity, title, company, url, email, score, status, origin, description, subject, message, cv, letter)
-            VALUES (:identity, :title, :company, :url, :email, :score, :status, :origin, :description, :subject, :message, :cv, :letter)
+            (identity, title, company, url, email, score, status, detail, origin, description, subject, message, cv, letter)
+            VALUES (:identity, :title, :company, :url, :email, :score, :status, :detail, :origin, :description, :subject, :message, :cv, :letter)
             ON CONFLICT(identity) DO NOTHING RETURNING id
         """, app).fetchone()
         if row:
             return row["id"], True
         found = db.execute("SELECT id FROM applications WHERE identity=?", (app["identity"],)).fetchone()
         return found["id"], False
+
+
+def has_documents(job_id):
+    with connection() as db:
+        row = db.execute("SELECT length(cv) FROM applications WHERE id=?", (job_id,)).fetchone()
+        return bool(row and row[0])
+
+
+def update_documents(job_id, documents, *, approve=False):
+    with connection() as db:
+        return db.execute("""UPDATE applications SET cv=:cv, letter=:letter, subject=:subject, message=:message,
+            detail=:detail, status=CASE WHEN email='' THEN 'link' WHEN :approve AND origin='search' THEN 'approved' ELSE 'review' END,
+            updated=CURRENT_TIMESTAMP
+            WHERE id=:job_id AND origin!='demo' AND status IN ('documents_pending','link','review','approved','failed')
+        """, dict(documents, job_id=job_id, approve=approve)).rowcount == 1
+
+
+def document_error(job_id, detail):
+    with connection() as db:
+        db.execute("""UPDATE applications SET detail=? WHERE id=? AND status='documents_pending'""", (detail, job_id))
 
 
 def pending():
@@ -92,7 +112,7 @@ def claim(job_id, limit):
         if sent >= limit:
             return None, "La limite quotidienne d’envoi est atteinte."
         row = db.execute("""UPDATE applications SET status='sending', updated=CURRENT_TIMESTAMP
-            WHERE id=? AND status='approved' AND email!='' RETURNING *
+            WHERE id=? AND status='approved' AND email!='' AND length(cv)>0 AND length(letter)>0 RETURNING *
         """, (job_id,)).fetchone()
         return row, "" if row else "La candidature doit être approuvée et avoir une adresse email."
 

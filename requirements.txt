@@ -6,3 +6,7 @@ ddgs>=9.0,<10
 requests>=2.32,<3
 beautifulsoup4>=4.12,<5
 tzdata>=2025.1
+google-genai>=3.8,<4
+httpx>=0.28,<1
+httpx2>=2,<3
+pydantic>=2.9,<3

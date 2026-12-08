@@ -20,9 +20,34 @@ class AgentTests(unittest.TestCase):
             "AUTO_APPROVE_MIN_SCORE": "0", "SCHEDULE_ENABLED": "0",
             "USER_EMAIL": "sender@example.test", "USER_EMAIL_PASSWORD": "fixture-password",
         }))
+        self.ai = self.enterContext(patch("job_agent.cv_ai.generate", side_effect=self.generated_content))
         self.application = create_app()
         self.application.testing = True
         self.client = self.application.test_client()
+
+    @staticmethod
+    def generated_content(profile, offer, skills):
+        return dict(headline="Développeur IA Junior", summary="Je travaille sur des projets Python et vision par ordinateur.",
+                    skills=skills[:4], projects=[], letter=["Je vous propose ma candidature.", "Je souhaite échanger sur vos projets."],
+                    email="Je vous transmets ma candidature."), "gemini-test"
+
+    def test_missing_ai_keeps_offer_then_generates_pdf_on_retry(self):
+        token = self._csrf()
+        self.ai.side_effect = job_agent.cv_ai.CVUnavailable("GEMINI_API_KEY absente")
+        response = self.client.post("/applications/new", data={
+            "csrf": token, "title": "Stage IA Junior", "description": "Un stage en développement Python au Maroc.",
+        })
+        job, = storage.applications()
+        url = response.location
+        self.assertEqual(job["status"], "documents_pending")
+        self.assertIn(b"GEMINI_API_KEY absente", self.client.get(url).data)
+        self.assertEqual(self.client.get(url + "/cv.pdf").status_code, 404)
+        self.ai.side_effect = self.generated_content
+        self.client.post(url + "/generate", data={"csrf": token})
+        result = self.client.get(url + "/cv.pdf")
+        text = " ".join(page.extract_text() for page in PdfReader(io.BytesIO(result.data)).pages)
+        self.assertIn("vision par ordinateur", text)
+        self.assertIn(b"gemini-test", self.client.get(url).data)
 
     def _csrf(self):
         self.client.get("/")

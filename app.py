@@ -13,6 +13,7 @@ from flask import Flask, abort, flash, redirect, render_template, request, send_
 
 import job_agent
 import storage
+from cv_ai import CVUnavailable
 
 load_dotenv()
 log = logging.getLogger(__name__)
@@ -20,9 +21,10 @@ search_lock = threading.Lock()
 labels = {
     "link": "Via le site", "review": "À vérifier", "approved": "Approuvée", "sending": "Envoi en cours",
     "sent": "Envoyée", "failed": "Échec d’envoi", "uncertain": "Envoi à vérifier",
+    "documents_pending": "CV IA à générer",
 }
 demo_offer = {
-    "title": "Développeur IA Junior — Démo", "company": "Atelier Démo",
+    "title": "Développeur IA Junior — Aperçu du CV", "company": "Atelier Démo",
     "description": ("Exemple fictif de stage en développement IA. Le poste demande Python, Git, Docker et "
                     "la réalisation d’un prototype de détection d’objets sur des images."),
 }
@@ -113,20 +115,48 @@ def create_app():
             info = demo_offer if demo else {key: request.form.get(key, "") for key in
                                              ("title", "company", "description", "email", "url")}
             try:
-                job = job_agent.prepare(info, job_agent.read_json("config/profile.json"), "demo" if demo else "manual")
+                profile = job_agent.read_json("config/profile.json")
+                job = job_agent.prepare(info, profile, "demo" if demo else "manual")
                 job_id, created = storage.save(job)
             except ValueError as exc:
                 flash(str(exc), "error")
             except (OSError, KeyError):
                 flash("Vérifie config/profile.json avant de générer le CV.", "error")
             else:
-                flash("CV et lettre générés." if created else "Cette offre existe déjà.", "success")
+                if not created:
+                    flash("Cette offre existe déjà.", "info")
+                elif demo:
+                    flash("CV et lettre disponibles.", "success")
+                else:
+                    try:
+                        documents = job_agent.generate_documents(profile, job)
+                    except CVUnavailable as exc:
+                        storage.document_error(job_id, str(exc))
+                    else:
+                        storage.update_documents(job_id, documents)
+                        flash("CV et lettre IA générés.", "success")
                 return redirect(url_for("details", job_id=job_id))
         return render_template("new.html", form=request.form)
 
     @app.get("/applications/<int:job_id>")
     def details(job_id):
         return render_template("details.html", job=find(job_id))
+
+    @app.post("/applications/<int:job_id>/generate")
+    def generate(job_id):
+        job = find(job_id)
+        if job["origin"] == "demo" or job["status"] in {"sending", "sent", "uncertain"}:
+            abort(400, "La génération n’est pas disponible pour ce dossier.")
+        try:
+            documents = job_agent.generate_documents(job_agent.read_json("config/profile.json"), dict(job))
+        except (CVUnavailable, OSError, ValueError, KeyError) as exc:
+            flash(str(exc) if isinstance(exc, CVUnavailable) else "Vérifie config/profile.json.", "error")
+        else:
+            if storage.update_documents(job_id, documents):
+                flash("CV et lettre IA générés. Tu peux les examiner avant un envoi.", "success")
+            else:
+                flash("Le statut du dossier a changé pendant la génération.", "info")
+        return redirect(url_for("details", job_id=job_id))
 
     @app.post("/applications/<int:job_id>")
     def edit(job_id):
@@ -153,7 +183,7 @@ def create_app():
         if kind not in {"cv", "letter"}:
             abort(404)
         record = storage.application(job_id, attachments=True)
-        if not record:
+        if not record or not record[kind]:
             abort(404)
         filename = "CV.pdf" if kind == "cv" else "Lettre_motivation.pdf"
         return send_file(io.BytesIO(record[kind]), mimetype="application/pdf", download_name=filename)

@@ -1,5 +1,4 @@
 import hashlib
-import io
 import json
 import logging
 import os
@@ -10,17 +9,14 @@ from datetime import date
 from email.message import EmailMessage
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
-from xml.sax.saxutils import escape
 
 import requests
 from bs4 import BeautifulSoup
 from ddgs import DDGS
 from ddgs.exceptions import DDGSException
-from reportlab.lib import colors
-from reportlab.lib.pagesizes import A4
-from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
-from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
 
+import cv_ai
+import cv_pdf
 import storage
 
 log = logging.getLogger(__name__)
@@ -71,6 +67,7 @@ def profile_skills(profile):
         skill.strip() for skill in (
             [skill for skills in profile.get("skills_by_category", {}).values() for skill in skills]
             + profile.get("skills", [])
+            + [skill for project in profile.get("projects", []) for skill in project.get("stack", [])]
         ) if skill.strip()
     ))
 
@@ -81,27 +78,29 @@ def estimate(profile, title, description):
     junior = re.search(r"\b(junior|débutant|stage|stagiaire|internship|graduate)\b", f"{title} {description}", re.I)
     senior = re.search(r"\b(senior|lead|confirmé|manager)\b", title, re.I)
     score = max(0, min(100, 34 + len(desired) * 9 + (15 if junior else 0) - (35 if senior else 0)))
-    ordered = desired + [name for name in skills if name not in desired]
-    return score, desired, ordered
+    return score, desired
 
 
-def _pdf(title, subtitle, sections):
-    out = io.BytesIO()
-    doc = SimpleDocTemplate(out, pagesize=A4, leftMargin=44, rightMargin=44, topMargin=42, bottomMargin=42,
-                            title=title)
-    base = getSampleStyleSheet()
-    heading = ParagraphStyle("section", parent=base["Heading2"], textColor=colors.HexColor("#1c5146"),
-                             spaceBefore=13, spaceAfter=5, keepWithNext=True)
-    blocks = [Paragraph(escape(title), base["Title"]), Paragraph(escape(subtitle), base["BodyText"])]
-    for label, paragraphs in sections:
-        if not paragraphs:
-            continue
-        if label:
-            blocks.append(Paragraph(escape(label), heading))
-        for line in paragraphs:
-            blocks.extend((Paragraph(escape(line).replace("\n", "<br/>"), base["BodyText"]), Spacer(1, 6)))
-    doc.build(blocks)
-    return out.getvalue()
+def generate_documents(profile, offer, *, demo=False):
+    skills = profile_skills(profile)
+    if demo:
+        projects = profile.get("projects", [])[:2]
+        content = dict(headline="Développeur IA Junior",
+                       summary=profile.get("summary") or profile.get("title") or "Profil technique",
+                       skills=skills[:12], projects=[(item, [item["description"]]) for item in projects],
+                       letter=["Exemple de lettre pour une offre fictive.",
+                               "Cet aperçu permet de vérifier la mise en page du dossier."],
+                       email="Aperçu d’un message de candidature.")
+        model = "Aperçu du modèle PDF"
+    else:
+        content, model = cv_ai.generate(profile, offer, skills)
+    name = profile["name"]
+    contact = "  ·  ".join(profile.get(key, "") for key in ("email", "phone", "location") if profile.get(key))
+    subject = f"Candidature — {offer['title']} — {name}"
+    return dict(cv=cv_pdf.cv(profile, content, contact),
+                letter=cv_pdf.letter(profile, subject, contact, content["letter"]),
+                subject=subject, message=f"Bonjour,\n\n{content['email']}\n\nCordialement,\n{name}",
+                detail=f"Documents rédigés avec {model}." if not demo else model)
 
 
 def prepare(offer, profile, origin):
@@ -119,49 +118,16 @@ def prepare(offer, profile, origin):
     if EXPIRED.search(description):
         raise ValueError("L’annonce indique que le recrutement est fermé.")
 
-    score, matched, ordered = estimate(profile, title, description)
-    name = profile["name"]
-    contact = " · ".join(profile.get(field, "") for field in ("email", "phone", "location") if profile.get(field))
-    projects = sorted(profile.get("projects", []), key=lambda p: -len(match_terms(
-        f"{p['name']} {' '.join(p.get('stack', []))} {p.get('description', '')}", matched)))[:4]
-    strengths = ", ".join(matched[:5])
-    summary = f"Candidature au poste de {title}."
-    if strengths:
-        summary += f" Compétences du profil en lien avec l’offre : {strengths}."
-    base_summary = profile.get("summary", "").strip()
-    experience = [f"{item['role']} — {item['company']} ({item['period']}). {item['details']}"
-                  for item in profile.get("experiences", [])]
-    education = [f"{item['title']} — {item['org']} ({item['period']})"
-                 for item in profile.get("education", [])]
-    certificates = [f"{item['title']} — {item['org']} ({item['period']})"
-                    for item in profile.get("certifications", [])]
-    cv = _pdf(name, contact, [
-        ("Profil", [summary] + ([base_summary] if base_summary else [])),
-        ("Compétences", [", ".join(ordered[:22])] if ordered else []),
-        ("Projets", [f"{p['name']} ({p['year']}) — {', '.join(p['stack'])}. {p['description']}" for p in projects]),
-        ("Expérience", experience), ("Formation", education), ("Certifications", certificates),
-        ("Langues", [f"{lang['name']} · {lang['level']}" for lang in profile.get("languages", [])]),
-    ])
-    subject = f"Candidature — {title} — {name}"
-    intro = f"Je vous adresse ma candidature au poste de {title}" + (f" chez {company}." if company else ".")
-    letter_lines = ["Bonjour,", intro]
-    if strengths:
-        letter_lines.append(f"Mon profil s’appuie notamment sur les compétences suivantes : {strengths}.")
-    if projects:
-        p = projects[0]
-        letter_lines.append(f"Un exemple de mon travail est le projet {p['name']}. {p['description']}")
-    letter_lines.extend(["Je serais disponible pour échanger avec vous sur le poste et mon parcours.",
-                         f"Cordialement,\n{name}"])
-    letter = _pdf("Lettre de motivation", contact, [(subject, letter_lines)])
-    message = f"Bonjour,\n\n{intro}\nVous trouverez mon CV et ma lettre de motivation en pièces jointes.\n\nCordialement,\n{name}"
+    score, _ = estimate(profile, title, description)
     key = _listing_key(url) if url else f"{title.casefold()}|{company.casefold()}|{description}"
     identity = hashlib.sha256(key.encode()).hexdigest()
-    auto = number("AUTO_APPROVE_MIN_SCORE", 0, 0, 100)
-    status = "link" if not email else "review"
-    if origin == "search" and email and auto and score >= auto and matched:
-        status = "approved"
-    return dict(identity=identity, title=title, company=company, url=url, email=email, score=score, status=status,
-                origin=origin, description=description, subject=subject, message=message, cv=cv, letter=letter)
+    job = dict(identity=identity, title=title, company=company, url=url, email=email, score=score,
+               status="documents_pending", origin=origin, description=description, subject="", message="",
+               cv=b"", letter=b"", detail="Ouvre l’offre pour générer un CV et une lettre avec Gemini.")
+    if origin == "demo":
+        job.update(generate_documents(profile, job, demo=origin == "demo"))
+        job["status"] = "link"
+    return job
 
 
 def _is_job_url(url):
@@ -244,7 +210,9 @@ def search():
     profile = read_json("config/profile.json")
     client = DDGS(timeout=8)
     visited = set()
-    scanned = created = duplicates = 0
+    scanned = created = duplicates = generated = 0
+    ai_limit = number("MAX_AI_PER_SEARCH", 3, 0, 10)
+    ai_available = True
     failures = 0
     counts = []
     for query in cfg["queries"][:6]:
@@ -282,14 +250,25 @@ def search():
             email = _recruiter_email(description, cfg)
             scanned += 1
             try:
-                app = prepare(dict(title=details.get("title") or title, company=company,
+                job = prepare(dict(title=details.get("title") or title, company=company,
                                    url=url, email=email, description=description), profile, "search")
             except ValueError:
                 continue
-            _, new = storage.save(app)
+            job_id, new = storage.save(job)
             kept += new
             created += new
             duplicates += not new
+            if ai_available and generated < ai_limit and not storage.has_documents(job_id):
+                try:
+                    documents = generate_documents(profile, job)
+                except cv_ai.CVUnavailable as exc:
+                    storage.document_error(job_id, str(exc))
+                    ai_available = False
+                else:
+                    minimum = number("AUTO_APPROVE_MIN_SCORE", 0, 0, 100)
+                    _, matched = estimate(profile, job["title"], job["description"])
+                    approve = minimum > 0 and job["score"] >= minimum and bool(matched)
+                    generated += storage.update_documents(job_id, documents, approve=approve)
             if created >= 10:
                 break
         counts.append(f"{len(results)} résultats, {kept} nouveau(x)")
@@ -297,6 +276,9 @@ def search():
             break
     detail = (f"{created} dossier(s) créé(s) · {duplicates} déjà enregistré(s) · {scanned} annonce(s) examinée(s) · "
               f"{failures} recherche(s) en erreur.")
+    detail += f" {generated} CV rédigé(s) par Gemini."
+    if not ai_available:
+        detail += " Génération IA suspendue : ouvre une offre pour voir l’erreur et réessayer."
     if counts:
         detail += " Par requête : " + " / ".join(counts) + "."
     if not created:

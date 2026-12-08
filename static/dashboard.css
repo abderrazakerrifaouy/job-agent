@@ -41,5 +41,6 @@ input, textarea { font: inherit; width: 100%; border: 1px solid #a6b9aa; border-
 textarea { resize: vertical; }
 details { margin-top: 16px; }
 .description { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 10px; }
+.generate-form { margin: 12px 0; }
 .notice { padding: 10px 14px; border-radius: 7px; background: #e1efe3; margin-bottom: 20px; }
 @media (max-width: 760px) { .details { grid-template-columns: 1fr; } .container { width: calc(100% - 28px); } }
