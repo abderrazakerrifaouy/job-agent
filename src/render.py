@@ -1,5 +1,6 @@
-import base64, hashlib, os, re
+import base64, hashlib, os, re, tempfile
 from datetime import date
+from pathlib import Path
 from jinja2 import Template
 from weasyprint import HTML
 
@@ -51,7 +52,7 @@ ul{margin:.8mm 0 0 4mm;padding:0}li{margin-bottom:.6mm}
 <h2>Projets {% if p.projects_note %}<small>({{p.projects_note}})</small>{% endif %}</h2>
 {% for j in projects %}<div class="it"><span class="yr">{{j.year}}</span><div class="pn">{{j.name}}</div><div class="stk">{{j.stack|join(' • ')}}</div>
 <ul>{% for b in j.bullets %}<li>{{b}}</li>{% endfor %}</ul></div>{% endfor %}
-</td></tr></table></body></html>""")
+</td></tr></table></body></html>""", autoescape=True)
 
 LETTER = Template("""<html><head><meta charset="utf-8"><style>
 @page{size:A4;margin:20mm 22mm}
@@ -65,50 +66,71 @@ body{font-family:'Lato','Helvetica Neue',Helvetica,Arial,sans-serif;font-size:10
 <p class="obj"><b>{{obj}}</b></p>
 <p>{{greeting}}</p>
 {% for para in paragraphs %}<p>{{para}}</p>{% endfor %}
-<p>{{closing}}</p><p style="margin-top:18px"><b>{{p.name}}</b></p></body></html>""")
+<p>{{closing}}</p><p style="margin-top:18px"><b>{{p.name}}</b></p></body></html>""", autoescape=True)
 
 def _name(company):
     return re.sub(r"\W+", "", company or "") or "Company"
 
 def _photo(path="config/photo.jpg"):
     if os.path.exists(path):
-        return "data:image/jpeg;base64," + base64.b64encode(open(path, "rb").read()).decode()
+        return "data:image/jpeg;base64," + base64.b64encode(Path(path).read_bytes()).decode()
     return ""
 
 def _email(profile):
     return profile.get("email") or os.environ.get("USER_EMAIL", "")
 
-def make_cv(profile, pkg, out_dir="data/generated_cvs"):
+def _write_pdf(html, pkg, out_dir, prefix):
     os.makedirs(out_dir, exist_ok=True)
-    allowed = {s.lower(): s for s in profile["skills"]}
-    cat_of = {n: c for c, ns in profile.get("skill_groups", {}).items() for n in ns}
-    chosen = [allowed[s.lower()] for s in pkg["skills_order"] if s.lower() in allowed][:25] or profile["skills"][:20]
-    skills = {}
-    for s in chosen:
-        skills.setdefault(cat_of.get(s, "Autres"), []).append(s)
-    by_name = {j["name"]: j for j in profile["projects"]}
-    projects = [{"name": h["name"], "year": by_name[h["name"]].get("year", ""), "stack": by_name[h["name"]]["stack"], "bullets": h["bullets"]}
-                for h in pkg["project_highlights"] if h["name"] in by_name][:4]
-    if not projects:
-        projects = [{"name": j["name"], "year": j.get("year", ""), "stack": j["stack"], "bullets": [j["description"]]} for j in profile["projects"][:3]]
-    langs = [{"name": l["name"], "level": l["level"], "pct": LEVEL_PCT.get(l["level"].lower().strip(), 50)} for l in profile.get("languages", [])]
-    html = CV.render(navy=NAVY, gold=GOLD, p=profile, title=pkg["tailored_title"],
-                     summary=pkg.get("tailored_summary", ""), skills=skills, projects=projects,
-                     langs=langs, photo=_photo(), email=_email(profile))
-    suffix = hashlib.sha1(f"{pkg.get('company_name','')}|{pkg.get('job_title','')}|{pkg.get('offer_url','')}".encode()).hexdigest()[:10]
-    path = os.path.join(out_dir, f"CV_{_name(pkg['company_name'])}_{suffix}.pdf")
-    HTML(string=html).write_pdf(path)
+    identity = f"{pkg.get('offer_url', '')}\n{html}"
+    suffix = hashlib.sha256(identity.encode()).hexdigest()[:16]
+    path = os.path.join(out_dir, f"{prefix}_{_name(pkg['company_name'])[:80]}_{suffix}.pdf")
+    document = HTML(string=html).write_pdf()
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(dir=out_dir, delete=False) as stream:
+            temp_path = stream.name
+            stream.write(document)
+        os.replace(temp_path, path)
+    finally:
+        if temp_path and os.path.exists(temp_path):
+            os.unlink(temp_path)
     return path
 
+
+def make_cv(profile, pkg, out_dir="data/generated_cvs"):
+    base_skills = profile.get("skills", [])
+    allowed = {skill.casefold(): skill for skill in base_skills}
+    cat_of = {name: category for category, names in profile.get("skill_groups", {}).items() for name in names}
+    ordered = [allowed[skill.casefold()] for skill in pkg["skills_order"] if skill.casefold() in allowed]
+    chosen = list(dict.fromkeys(ordered))[:25] or base_skills[:20]
+    skills = {}
+    for skill in chosen:
+        category = cat_of.get(skill, "Autres")
+        skills.setdefault(category, []).append(skill)
+
+    by_name = {project["name"].casefold(): project for project in profile.get("projects", [])}
+    names = [highlight["name"].casefold() for highlight in pkg["project_highlights"]]
+    selected = [by_name[name] for name in dict.fromkeys(names) if name in by_name][:4]
+    if not selected:
+        selected = list(by_name.values())[:3]
+    projects = [{
+        "name": project["name"], "year": project.get("year", ""), "stack": project.get("stack", []),
+        "bullets": project.get("bullets") or [project.get("description", "")],
+    } for project in selected]
+    langs = [{"name": lang["name"], "level": lang["level"],
+              "pct": LEVEL_PCT.get(lang["level"].lower().strip(), 50)} for lang in profile.get("languages", [])]
+    html = CV.render(navy=NAVY, gold=GOLD, p=profile,
+                     title=pkg["tailored_title"].strip() or profile.get("title", ""),
+                     summary=pkg["tailored_summary"].strip() or profile.get("summary", ""),
+                     skills=skills, projects=projects, langs=langs, photo=_photo(), email=_email(profile))
+    return _write_pdf(html, pkg, out_dir, "CV")
+
+
 def make_letter(profile, pkg, out_dir="data/generated_cvs"):
-    os.makedirs(out_dir, exist_ok=True)
     fr = pkg.get("language", "fr") == "fr"
     html = LETTER.render(navy=NAVY, gold=GOLD, p=profile, title=pkg["tailored_title"], email=_email(profile),
                          today=date.today().strftime("%d/%m/%Y"),
                          to="À l'attention du Service Recrutement" if fr else "To the Hiring Team",
                          company=pkg["company_name"], obj=pkg["letter_object"], greeting=pkg["letter_greeting"],
                          paragraphs=pkg["letter_paragraphs"], closing=pkg["letter_closing"])
-    suffix = hashlib.sha1(f"{pkg.get('company_name','')}|{pkg.get('job_title','')}|{pkg.get('offer_url','')}".encode()).hexdigest()[:10]
-    path = os.path.join(out_dir, f"Lettre_{_name(pkg['company_name'])}_{suffix}.pdf")
-    HTML(string=html).write_pdf(path)
-    return path
+    return _write_pdf(html, pkg, out_dir, "Lettre")

@@ -1,7 +1,11 @@
-import json, os
+import json
+from pathlib import Path
 
 def _load(path):
-    return json.load(open(path, encoding="utf-8")) if os.path.exists(path) else None
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
 
 def merge(profile, comp_path="config/competences.json", ml_path="config/ml_skills.json"):
     """Fusionne: compétences du CV (par catégorie) + programme de formation + ML. Dédupliqué."""

@@ -21,7 +21,7 @@ if pw and not st.session_state.get("auth"):
     st.stop()
 
 db.init()
-ICON = {"draft": "📝", "incomplete": "🟡", "approved": "✅", "sending": "⏳", "sent": "📤", "failed": "⚠️", "rejected": "🚫"}
+ICON = {"draft": "📝", "incomplete": "🟡", "approved": "✅", "sending": "⏳", "uncertain": "⚠️", "sent": "📤", "failed": "⚠️", "rejected": "🚫"}
 
 def profile_name():
     try:
@@ -56,7 +56,7 @@ with tab_jobs:
         col.metric(f"{icon} {s}", sum(1 for j in jobs if j["status"] == s))
     cols[-1].metric("Envoyés aujourd'hui", db.sent_today())
 
-    flt = st.multiselect("Statuts affichés", list(ICON), default=["draft", "incomplete", "approved", "sent", "failed"])
+    flt = st.multiselect("Statuts affichés", list(ICON), default=["draft", "incomplete", "approved", "sent", "failed", "sending", "uncertain"])
     shown = [j for j in jobs if j["status"] in flt]
     if not shown:
         st.info("Aucune candidature pour ce filtre. Lance le DAG `job_hunter` (ou `python main.py hunt`).")
@@ -76,6 +76,8 @@ with tab_jobs:
             st.caption(f"Score {j['score']} · {ICON.get(j['status'], '')} {j['status']} · {j['email'] or 'candidature via lien'} · {j['updated']} UTC")
             if j["url"]:
                 st.markdown(f"[Voir l'annonce]({j['url']})")
+            if j.get("application_url") and j["application_url"] != j["url"]:
+                st.markdown(f"[Lien de candidature]({j['application_url']})")
             if j["error"]:
                 st.error(j["error"])
             with st.expander("Analyse de l'offre", expanded=True):
@@ -103,8 +105,10 @@ with tab_jobs:
                     st.rerun()
                 if c2.button("✅ Approuver", key=f"ok{jid}"):
                     db.update_text(jid, subject, body)
-                    db.set_status(jid, "approved")
-                    st.session_state.flash = ("success", "Approuvée : elle partira au prochain envoi.")
+                    if db.set_status(jid, "approved"):
+                        st.session_state.flash = ("success", "Approuvée : elle partira au prochain envoi.")
+                    else:
+                        st.session_state.flash = ("error", "Cette candidature ne peut pas être approuvée.")
                     st.rerun()
                 if c3.button("🚫 Rejeter", key=f"ko{jid}"):
                     db.set_status(jid, "rejected")
@@ -112,7 +116,7 @@ with tab_jobs:
                 confirm = st.checkbox("Je confirme l'envoi immédiat", key=f"cf{jid}")
                 if st.button("📤 Envoyer maintenant", disabled=not confirm, key=f"now{jid}"):
                     db.update_text(jid, subject, body)
-                    ok, err = mailer.send_job(db.get(jid), profile_name())
+                    ok, err = mailer.send_job(j, profile_name(), manual=True)
                     st.session_state.flash = ("success", "Envoyée !") if ok else ("error", f"Échec : {err}")
                     st.rerun()
             elif j["status"] == "rejected" and j["pdf"]:

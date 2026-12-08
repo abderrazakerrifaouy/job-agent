@@ -1,15 +1,18 @@
 import os, threading, traceback
+from collections import Counter
 from dotenv import load_dotenv
 load_dotenv()
-from flask import Flask, Response, abort, redirect, render_template, request, send_file
+from flask import Flask, Response, abort, redirect, render_template, request, send_file, url_for
 from jinja2 import DictLoader
-from src import db
+from src import cv, db, mailer
 
 app = Flask(__name__)
 
 STATUS_LABEL = {"draft": "À valider", "approved": "Approuvée", "sending": "Envoi…", "sent": "Envoyée",
-                "failed": "Échec", "rejected": "Rejetée"}
+                "failed": "Échec", "rejected": "Rejetée", "incomplete": "Via le lien / incomplète",
+                "uncertain": "Envoi à vérifier"}
 HUNT = {"running": False, "error": ""}
+HUNT_LOCK = threading.Lock()
 
 BASE = """<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Job Agent</title><style>
@@ -35,7 +38,7 @@ button.ok{background:var(--ok)}button.bad{background:var(--bad)}button.gold{back
 iframe{width:100%;height:760px;border:1px solid #ddd;border-radius:6px}pre{white-space:pre-wrap;font-family:inherit;margin:0}
 .mut{color:var(--mut);font-size:13px}p.para{margin:0 0 10px;line-height:1.5}
 </style></head><body><header><a href="/">🎯 Job Agent</a>
-<form method="post" action="/run-hunt" style="margin:0"><button class="gold" {% if hunt.running %}disabled{% endif %}>{% if hunt.running %}Recherche en cours…{% else %}Lancer la recherche{% endif %}</button></form></header>
+<form method="post" action="/run-hunt" style="margin:0"><button class="gold" {% if hunt.running %}disabled{% endif %}>{% if hunt.running %}Recherche en cours…{% else %}Rechercher et traiter la file{% endif %}</button></form></header>
 <main>{% if request.args.get('msg') %}<div class="msg">{{request.args.get('msg')}}</div>{% endif %}
 {% if hunt.error %}<div class="msg">Dernière erreur de recherche : {{hunt.error}}</div>{% endif %}
 {% block c %}{% endblock %}</main></body></html>"""
@@ -52,43 +55,41 @@ INDEX = """{% extends 'base.html' %}{% block c %}
 <table><tr><th>Entreprise / Poste</th><th>Contrat · Lieu</th><th>Score</th><th>Contact</th><th>Statut</th><th>Date</th></tr>
 {% for j in jobs %}<tr onclick="location='/job/{{j.id}}'" style="cursor:pointer">
 <td><a href="/job/{{j.id}}"><b>{{j.company or '—'}}</b></a><br><span class="mut">{{j.title}}</span></td>
-<td>{{j.a.get('contract_type','')}}<br><span class="mut">{{j.a.get('offer_location','')}}</span></td>
+<td>{{j.contract or ""}}<br><span class="mut">{{j.location or ""}}</span></td>
 <td class="score {{'hi' if (j.score or 0)>=75 else 'mid' if (j.score or 0)>=60 else 'lo'}}">{{j.score}}</td>
 <td>{{j.email}}</td><td><span class="badge s-{{j.status}}">{{labels[j.status]}}</span></td>
-<td class="mut">{{(j.sent_at or j.created or '')[:16]}}</td></tr>
+<td class="mut">{{j.updated[:16]}}</td></tr>
 {% else %}<tr><td colspan="6" class="mut">Aucune offre ici pour l'instant.</td></tr>{% endfor %}</table>{% endblock %}"""
 
 JOB = """{% extends 'base.html' %}{% block c %}
 <p><a href="/">← Retour</a></p>
 <h2 style="margin:0">{{j.company}} — {{j.title}}</h2>
 <p><span class="badge s-{{j.status}}">{{labels[j.status]}}</span> &nbsp; Score <b class="score {{'hi' if (j.score or 0)>=75 else 'mid' if (j.score or 0)>=60 else 'lo'}}">{{j.score}}</b>
-{% if j.sent_at %} &nbsp; <span class="mut">envoyée le {{j.sent_at}} UTC à {{j.email}}</span>{% endif %}</p>
+{% if j.status == "sent" %} &nbsp; <span class="mut">envoyée le {{j.updated}} UTC à {{j.email}}</span>{% endif %}</p>
 {% if j.error %}<div class="msg">Erreur : {{j.error}}</div>{% endif %}
-{% if a.reject_reason %}<div class="msg">Rejetée : {{a.reject_reason}}</div>{% endif %}
+{% if j.reject_reason %}<div class="msg">Rejetée : {{j.reject_reason}}</div>{% endif %}
 <div class="grid"><div>
 <div class="box"><h3>L'offre</h3>
-<p><b>{{a.get('contract_type','')}}</b> · {{a.get('offer_location','')}}</p>
-<p>{{a.get('offer_summary','')}}</p>
-<p>Contact : <b>{{j.email}}</b><br>Source : <a href="{{j.url}}" target="_blank" rel="noopener">{{j.url}}</a></p>
-{% if a.match_reasons %}<p><b>Pourquoi ça correspond</b></p><ul>{% for r in a.match_reasons %}<li>{{r}}</li>{% endfor %}</ul>{% endif %}
-{% if a.missing_skills %}<p><b>Compétences manquantes</b><br>{% for s in a.missing_skills %}<span class="chip bad">{{s}}</span>{% endfor %}</p>{% endif %}
-<details><summary class="mut">Texte brut de l'annonce</summary><pre>{{j.snippet}}</pre></details></div>
+<p><b>{{j.contract or ""}}</b> · {{j.location or ""}}</p>
+<p>{{j.summary or ""}}</p>
+<p>Contact : <b>{{j.email}}</b><br>Source : <a href="{{j.url}}" target="_blank" rel="noopener">{{j.url}}</a>{% if j.application_url %}<br><a href="{{j.application_url}}">Lien de candidature</a>{% endif %}</p>
+{% if j.validation_reason %}<p>{{j.validation_reason}}</p>{% endif %}
+{% if reasons %}<p><b>Pourquoi ça correspond</b></p><ul>{% for r in reasons %}<li>{{r}}</li>{% endfor %}</ul>{% endif %}
+{% if missing %}<p><b>Compétences manquantes</b><br>{% for s in missing %}<span class="chip bad">{{s}}</span>{% endfor %}</p>{% endif %}
+<details><summary class="mut">Texte brut de l'annonce</summary><pre>{{j.offer}}</pre></details></div>
 {% if j.subject %}<div class="box"><h3>Email envoyé / à envoyer</h3>
 <form method="post" action="/job/{{j.id}}/save"><p class="mut">Objet</p><input type="text" name="subject" value="{{j.subject}}">
 <p class="mut">Message (CV + lettre en pièces jointes)</p><textarea name="body">{{j.body}}</textarea>
 {% if j.status in ['draft','approved','failed'] %}<button class="gray">Enregistrer les modifications</button>{% endif %}</form></div>
-<div class="box"><h3>Lettre de motivation</h3><p><b>{{a.get('letter_object','')}}</b></p><p class="para">{{a.get('letter_greeting','')}}</p>
-{% for p in a.get('letter_paragraphs',[]) %}<p class="para">{{p}}</p>{% endfor %}<p class="para">{{a.get('letter_closing','')}}</p>
+<div class="box"><h3>Lettre de motivation</h3>
 <a href="/file/{{j.id}}/letter" target="_blank">Ouvrir le PDF de la lettre</a></div>{% endif %}
 </div><div>
 {% if j.pdf %}<div class="box"><h3>CV généré pour cette offre</h3>
-<p class="mut">Titre ciblé : <b>{{a.get('tailored_title','')}}</b></p>
-{% if a.skills_order %}<p>{% for s in a.skills_order[:25] %}<span class="chip">{{s}}</span>{% endfor %}</p>{% endif %}
 <p><a href="/file/{{j.id}}/cv" target="_blank">Ouvrir le PDF du CV</a></p><iframe src="/file/{{j.id}}/cv"></iframe></div>{% endif %}
 </div></div>
 <div class="box"><h3>Actions</h3><form method="post" action="/job/{{j.id}}/act">
-{% if j.status in ['draft','failed','rejected'] %}<button class="ok" name="do" value="approve">Approuver</button>{% endif %}
-{% if j.status in ['draft','approved','failed'] %}<button name="do" value="send" onclick="return confirm('Envoyer maintenant à {{j.email}} ?')">Envoyer maintenant</button>{% endif %}
+{% if j.status in ['draft','failed'] and j.email and j.pdf and j.letter %}<button class="ok" name="do" value="approve">Approuver</button>{% endif %}
+{% if j.status in ['draft','approved','failed'] %}<button name="do" value="send" onclick="return confirm('Envoyer cette candidature maintenant ?')">Envoyer maintenant</button>{% endif %}
 {% if j.status in ['approved','failed'] %}<button class="gray" name="do" value="draft">Remettre en brouillon</button>{% endif %}
 {% if j.status in ['draft','approved','failed'] %}<button class="bad" name="do" value="reject">Rejeter</button>{% endif %}</form></div>
 {% endblock %}"""
@@ -97,6 +98,7 @@ app.jinja_loader = DictLoader({"base.html": BASE, "index.html": INDEX, "job.html
 
 @app.before_request
 def _auth():
+    db.init()
     pw = os.getenv("WEB_PASSWORD")
     if pw:
         a = request.authorization
@@ -109,70 +111,69 @@ def _ctx():
 
 @app.route("/")
 def index():
-    db.init()
     cur = request.args.get("s", "all")
-    jobs = db.list_jobs(exclude=["rejected"]) if cur == "all" else db.list_jobs(status=cur)
+    all_jobs = db.all_jobs()
+    jobs = [j for j in all_jobs if j["status"] != "rejected"] if cur == "all" else db.by_status(cur)
     tabs = [("all", "Toutes"), ("draft", "À valider"), ("approved", "Approuvées"), ("sent", "Envoyées"),
             ("failed", "Échecs"), ("rejected", "Rejetées")]
-    return render_template("index.html", jobs=jobs, st=db.stats(), tabs=tabs, cur=cur,
+    stats = Counter(j["status"] for j in all_jobs)
+    stats["sent_today"] = db.sent_today()
+    return render_template("index.html", jobs=jobs, st=stats, tabs=tabs, cur=cur,
                            limit=os.getenv("DAILY_LIMIT", "10"))
 
 @app.route("/job/<int:jid>")
 def job(jid):
     j = db.get(jid) or abort(404)
-    return render_template("job.html", j=j, a=j["a"])
+    return render_template("job.html", j=j, reasons=(j["reasons"] or "").splitlines(),
+                           missing=(j["missing"] or "").split(", ") if j["missing"] else [])
 
 @app.route("/job/<int:jid>/save", methods=["POST"])
 def save(jid):
     j = db.get(jid) or abort(404)
     if j["status"] in ("draft", "approved", "failed"):
-        db.update(jid, subject=request.form["subject"], body=request.form["body"])
-    return redirect(f"/job/{jid}?msg=Modifications enregistrées")
+        db.update_text(jid, request.form["subject"], request.form["body"])
+    return redirect(url_for("job", jid=jid, msg="Modifications enregistrées"))
 
 @app.route("/job/<int:jid>/act", methods=["POST"])
 def act(jid):
     j = db.get(jid) or abort(404)
     do = request.form.get("do")
-    if do == "approve":
-        db.set_status(jid, "approved"); msg = "Approuvée : elle partira au prochain envoi automatique."
-    elif do == "reject":
-        db.set_status(jid, "rejected"); msg = "Rejetée."
-    elif do == "draft":
-        db.set_status(jid, "draft"); msg = "Remise en brouillon."
-    elif do == "send":
-        if db.sent_today() >= int(os.getenv("DAILY_LIMIT", "10")):
-            msg = "Limite journalière atteinte (DAILY_LIMIT)."
-        else:
-            import main as agent
-            ok, err = agent.send_job(j)
-            msg = "Envoyée ✅" if ok else f"Échec : {err}"
+    if do == "send":
+        ok, error = mailer.send_job(j, cv.sender_name(), manual=True)
+        message = "Envoyée" if ok else error
     else:
-        abort(400)
-    return redirect(f"/job/{jid}?msg={msg}")
+        transitions = {"approve": "approved", "reject": "rejected", "draft": "draft"}
+        if do not in transitions:
+            abort(400)
+        message = "Statut mis à jour." if db.set_status(jid, transitions[do]) else "Action indisponible."
+    return redirect(url_for("job", jid=jid, msg=message))
+
 
 @app.route("/file/<int:jid>/<kind>")
 def file(jid, kind):
     j = db.get(jid) or abort(404)
     path = j.get({"cv": "pdf", "letter": "letter"}.get(kind, ""), "")
-    root = os.path.abspath("data/generated_cvs")
-    if not path or os.path.commonpath([root, os.path.abspath(path)]) != root or not os.path.exists(path):
+    root = os.path.realpath("data/generated_cvs")
+    if not path or os.path.commonpath([root, os.path.realpath(path)]) != root or not os.path.exists(path):
         abort(404)
-    return send_file(os.path.abspath(path), mimetype="application/pdf")
+    return send_file(os.path.realpath(path), mimetype="application/pdf")
 
 def _hunt_bg():
-    HUNT.update(running=True, error="")
     try:
         import main as agent
-        agent.cmd_hunt()
+        agent.cmd_run()
     except Exception as e:
         traceback.print_exc(); HUNT["error"] = str(e)[:300]
     finally:
-        HUNT["running"] = False
+        with HUNT_LOCK:
+            HUNT["running"] = False
 
 @app.route("/run-hunt", methods=["POST"])
 def run_hunt():
-    if not HUNT["running"]:
-        threading.Thread(target=_hunt_bg, daemon=True).start()
+    with HUNT_LOCK:
+        if not HUNT["running"]:
+            HUNT.update(running=True, error="")
+            threading.Thread(target=_hunt_bg, daemon=True).start()
     return redirect("/?msg=Recherche lancée en arrière-plan (actualise la page dans quelques minutes).")
 
 if __name__ == "__main__":

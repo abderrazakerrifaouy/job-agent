@@ -12,8 +12,8 @@ class RequestBudget:
     """Shared request budget for search and offer-page requests."""
 
     def __init__(self, maximum=None, delay=None, retries=None, session=None):
-        self.maximum = maximum if maximum is not None else int(os.getenv("MAX_REQUESTS", "40"))
-        self.delay = delay if delay is not None else float(os.getenv("REQUEST_DELAY", "2"))
+        self.maximum = int(os.getenv("MAX_REQUESTS", maximum if maximum is not None else 40))
+        self.delay = float(os.getenv("REQUEST_DELAY", delay if delay is not None else 2))
         self.retries = retries if retries is not None else int(os.getenv("MAX_RETRIES", "3"))
         self.session = session or requests.Session()
         self.used = 0
@@ -43,7 +43,7 @@ class RequestBudget:
                 response = self.session.request(method, url, **kwargs)
             except requests.RequestException as exc:
                 self.failed += 1
-                if attempt >= self.retries:
+                if attempt >= self.retries or not self.remaining:
                     log.warning("[Limits] Requête échouée après retries: %s", exc)
                     return None
                 time.sleep(2 ** attempt)
@@ -53,7 +53,7 @@ class RequestBudget:
                     self.failed += 1
                 return response
             self.failed += 1
-            if attempt >= self.retries:
+            if attempt >= self.retries or not self.remaining:
                 return response
             retry_after = response.headers.get("Retry-After")
             try:
@@ -63,6 +63,8 @@ class RequestBudget:
                     wait = max(0, (parsedate_to_datetime(retry_after).timestamp() - time.time()))
                 except (TypeError, ValueError, OverflowError):
                     wait = 2 ** attempt
-            time.sleep(min(max(wait, 0), 300))
+            if wait > 300:
+                return response
+            time.sleep(max(wait, 0))
         return None
 

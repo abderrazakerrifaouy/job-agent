@@ -1,7 +1,10 @@
 import os, sys
-from datetime import datetime, timedelta
+from datetime import timedelta
+
+import pendulum
 from airflow.decorators import dag, task
 from airflow.exceptions import AirflowFailException
+from airflow.utils.trigger_rule import TriggerRule
 
 APP = "/opt/airflow/app"
 
@@ -14,7 +17,7 @@ def _load():
 @dag(
     dag_id="job_hunter",
     schedule="0 9 * * *",
-    start_date=datetime(2026, 1, 1),
+    start_date=pendulum.datetime(2026, 1, 1, tz="Africa/Casablanca"),
     catchup=False,
     max_active_runs=1,
     default_args={"retries": 1, "retry_delay": timedelta(minutes=10)},
@@ -23,19 +26,22 @@ def _load():
 def job_hunter():
     @task(execution_timeout=timedelta(hours=1))
     def hunt():
+        agent = _load()
         try:
-            _load().cmd_hunt()
-        except Exception as exc:
-            # Quota/auth/schema errors are permanent; network/service failures
-            # remain task failures and use Airflow's single delayed retry.
-            if exc.__class__.__name__ == "BrainPermanentError":
-                raise AirflowFailException(str(exc)) from exc
-            raise
+            agent.cmd_hunt()
+        except agent.brain.BrainPermanentError as exc:
+            raise AirflowFailException(str(exc)) from exc
 
-    @task(execution_timeout=timedelta(hours=2))
+    @task(execution_timeout=timedelta(hours=2), trigger_rule=TriggerRule.ALL_DONE)
     def send():
         _load().cmd_send()
 
-    hunt() >> send()
+    @task(trigger_rule=TriggerRule.ONE_FAILED, retries=0)
+    def report_hunt_failure():
+        raise AirflowFailException("La recherche a échoué. Consulte le journal de la tâche hunt.")
+
+    search = hunt()
+    search >> send()
+    search >> report_hunt_failure()
 
 job_hunter()
